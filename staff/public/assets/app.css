@@ -1,0 +1,35 @@
+/* The look of the platform , only what this app needs. */
+@font-face{font-family:'Montserrat';src:url(/assets/montserrat.woff2) format('woff2');font-weight:100 900;font-display:swap}
+:root{--ink:#2B2B2B;--ink2:#4A4A4A;--muted:#5B6363;--line:#E3E6E6;--bg:#F6F8F8;--soft:#ECF2F1;--primary:#1FAE98;--on-primary:#0D1B1D;--dark:#137A69;--hover:#0F5F52;--night:#0D1B1D;--mint:#C8EDE6;--mint-ink:#0A4339;--bad:#B03326;--late:#8A4B00}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:'Montserrat',Helvetica,Arial,sans-serif;font-size:15px;line-height:1.5;min-height:100vh}
+a{color:var(--dark)}p{margin:0 0 12px}form{margin:0}
+h1{font-size:28px;line-height:1.2;margin:0 0 8px}
+:focus-visible{outline:3px solid var(--primary);outline-offset:2px}
+.skip{position:absolute;left:-999px}.skip:focus{left:8px;top:8px;background:#fff;padding:8px;z-index:9}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.top{display:flex;align-items:center;min-height:64px;padding:0 40px;background:#fff;border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:12px;font-weight:700;font-size:18px;letter-spacing:.08em;color:var(--ink2)}
+.nav{display:flex;gap:24px;font-size:14px;margin-left:56px}
+.nav a{display:flex;align-items:center;min-height:64px;border-block:3px solid transparent;color:var(--muted);font-weight:600;text-decoration:none;white-space:nowrap}
+.nav a.on{border-bottom-color:var(--primary);color:var(--ink2)}.nav a:hover{color:var(--hover)}
+.who{display:flex;align-items:center;gap:12px;margin-left:auto}
+.avatar{width:36px;height:36px;border-radius:99px;background:var(--bg);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;font-weight:600;font-size:12px;color:var(--ink2)}
+.pill{font-size:12px;font-weight:600;padding:4px 12px;border-radius:99px;background:var(--mint);color:var(--mint-ink);white-space:nowrap}
+.linkbtn{font:inherit;font-size:12px;font-weight:600;color:var(--muted);background:none;border:0;cursor:pointer;text-decoration:underline;text-underline-offset:4px;padding:0 4px;min-height:36px;white-space:nowrap}
+.band{margin:0;padding:8px 40px;background:var(--night);color:#fff;font-size:13px}
+main{max-width:1080px;margin:0 auto;padding:32px 40px 56px}
+.muted{color:var(--muted)}.small{font-size:13px}.strong{font-weight:700}
+.head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:end;gap:8px 24px;margin-bottom:24px}.head p{margin:0}.again .btn{margin-left:6px}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:20px;margin-bottom:20px}.card>:last-child{margin-bottom:0}.card.narrow{max-width:520px;margin-inline:auto}
+.off{background:#FBF1F0;border-color:#E9C9C5}.off b{color:var(--bad)}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:42px;padding:8px 18px;border-radius:8px;border:1px solid transparent;font-size:14px;font-weight:700;text-decoration:none;background:var(--primary);color:var(--on-primary);white-space:nowrap}
+.btn:hover{background:var(--hover);color:#fff}.btn.ghost{background:#fff;color:var(--ink2);border-color:#B9C2C2}.btn.ghost:hover{background:var(--soft);color:var(--hover)}
+.btn.small{min-height:36px;padding:4px 14px;font-size:13px}
+.list{padding:0;overflow:hidden}
+.line{display:grid;grid-template-columns:72px 1fr 190px 96px;gap:16px;align-items:center;padding:14px 20px;border-bottom:1px solid var(--line)}.line:last-child{border:0}.line p{margin:0;overflow-wrap:anywhere}.line .btn{width:100%}
+.line .n{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1;text-align:right}
+.line.hd{padding-block:10px;font-size:13px;font-weight:600;color:var(--muted);background:var(--bg)}.line.hd>:first-child{text-align:right}
+.old{color:var(--late);font-weight:600}
+@media(max-width:700px){.top{padding:8px 16px;min-height:56px}.nav,.avatar{display:none}.who{gap:8px}.band{padding:8px 16px}main{padding:20px 16px 40px}h1{font-size:24px}
+.line{grid-template-columns:minmax(44px,auto) 1fr auto;gap:0 12px;padding:14px}.line.hd{display:none}.line .when{grid-column:2;grid-row:2;font-size:13px}.line>:last-child{grid-column:3;grid-row:1/3}.line .btn{min-height:44px}}

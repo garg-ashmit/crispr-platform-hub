@@ -1,0 +1,9 @@
+{
+  "name": "broker-tests",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "amqplib": "2.4.4"
+  }
+}

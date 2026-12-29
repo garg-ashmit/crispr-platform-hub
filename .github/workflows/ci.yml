@@ -1,0 +1,97 @@
+# The broker's image is the official one, fixed by digest: for it we test files and scripts. The staff app is built here.
+# Only pull_request, never pull_request_target: a stranger's code runs here without any secret. All actions are fixed by commit.
+# A push runs the short checks only to stay quick. The long tests against a real broker (15 minutes) are started by hand: Actions, ci, Run workflow. Needed before a release.
+name: ci
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 3 * * 1"          # every Monday: new holes in the pinned image
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  public:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - run: .github/check-public.sh
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: shellcheck -x -P SCRIPTDIR .github/*.sh broker/*.sh broker/deploy/*.sh broker/test/*.sh staff/deploy/*.sh staff/deploy/test/*.sh staff/dev/*.sh
+      - run: python3 -m py_compile broker/*.py
+      - run: cd broker/test && npm audit --audit-level=high
+
+  broker:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22 }
+      - run: broker/test/run.sh
+      - run: broker/test/release-test.sh
+
+  staff:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env: { POSTGRES_PASSWORD: test, POSTGRES_DB: staff }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd="pg_isready -U postgres" --health-interval=5s --health-timeout=3s --health-retries=20
+    env:
+      DATABASE_MIGRATE_URL: postgres://postgres:test@localhost:5432/staff
+      TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/staff
+    defaults: { run: { working-directory: staff } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: staff/package-lock.json }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: psql "$DATABASE_MIGRATE_URL" -c "CREATE ROLE staff_app LOGIN PASSWORD 'test'"
+      - run: npm run migrate -- up && npm run migrate -- down && npm run migrate -- up
+      - run: npm test
+      - run: npm audit --omit=dev --audit-level=high
+      - run: bash deploy/test-release.sh
+      - run: docker build -t staff-hub:ci .
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with: { image-ref: "staff-hub:ci", severity: "HIGH,CRITICAL", ignore-unfixed: true, exit-code: "1" }
+
+  staff-from-nothing:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: staff/deploy/test/from-nothing.sh
+
+  secrets:
+    runs-on: ubuntu-latest
+    permissions: { contents: read, pull-requests: read }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
+        env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - id: ref
+        run: |
+          echo "image=$(sed -n 's/^ *image: *//p' broker/docker-compose.yml)" >> "$GITHUB_OUTPUT"
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with: { image-ref: "${{ steps.ref.outputs.image }}", severity: "HIGH,CRITICAL", ignore-unfixed: true, exit-code: "1" }

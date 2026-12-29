@@ -1,0 +1,14 @@
+{
+  "vhosts": [{ "name": "/" }],
+  "exchanges": [
+    { "vhost": "/", "name": "crisper.events", "type": "topic", "durable": true, "auto_delete": false, "internal": false, "arguments": {} },
+    { "vhost": "/", "name": "crisper.dlx", "type": "topic", "durable": true, "auto_delete": false, "internal": false, "arguments": {} }
+  ],
+  "parameters": [
+    { "vhost": "/", "component": "operator_policy", "name": "dead-letters",
+      "value": { "pattern": "\\.dlq$", "apply-to": "queues", "priority": 10, "definition": { "max-length": 10000, "max-length-bytes": 52428800, "message-ttl": 2592000000 } } },
+    { "vhost": "/", "component": "operator_policy", "name": "every-queue",
+      "value": { "pattern": ".*", "apply-to": "queues", "priority": 0, "definition": { "max-length-bytes": 209715200 } } },
+    { "vhost": "/", "component": "vhost-limits", "name": "limits", "value": { "max-connections": 200, "max-queues": 100 } }
+  ]
+}

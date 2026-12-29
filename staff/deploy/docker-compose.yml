@@ -1,0 +1,85 @@
+# staff-hub: the app and its own small Postgres. Isolated project:  docker compose -p staff-hub ...
+# Settings and secrets: deploy/.env, see RUNBOOK.txt. Published: ONE port, 18700, on BIND_ADDR. Not on the network of the broker: this app needs no events.
+name: staff-hub
+
+x-hardening: &hardening
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  read_only: true
+
+services:
+  db:
+    <<: *hardening
+    image: docker.io/library/postgres:17.12-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    restart: unless-stopped
+    user: "70:70"
+    tmpfs: [/tmp, "/var/run/postgresql:mode=1777"]
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      STAFF_MIGRATE_PASSWORD: ${STAFF_MIGRATE_PASSWORD:?set in .env}
+      STAFF_APP_PASSWORD: ${STAFF_APP_PASSWORD:?set in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db-init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro,z
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d staff"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    shm_size: 64m
+    pids_limit: 100
+    mem_limit: 256m
+    cpus: 0.5
+    networks: [internal]
+
+  migrate:
+    <<: *hardening
+    image: ${IMAGE_REPO:-localhost/staff-hub}:${IMAGE_TAG:-local}
+    build: { context: .., dockerfile: Dockerfile }
+    restart: "no"
+    command: ["node", "node_modules/node-pg-migrate/bin/node-pg-migrate.js", "-m", "migrations", "--migration-file-language", "sql", "--database-url-var", "DATABASE_MIGRATE_URL", "up"]
+    environment:
+      DATABASE_MIGRATE_URL: postgres://staff_migrate:${STAFF_MIGRATE_PASSWORD}@db:5432/staff
+    pids_limit: 64
+    mem_limit: 256m
+    cpus: 0.5
+    networks: [internal]
+    profiles: [job]
+
+  app:
+    <<: *hardening
+    image: ${IMAGE_REPO:-localhost/staff-hub}:${IMAGE_TAG:-local}
+    restart: unless-stopped
+    tmpfs: [/tmp]
+    environment:
+      PORT: "3000"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      ENV_NAME: ${ENV_NAME:-}
+      DATABASE_URL: postgres://staff_app:${STAFF_APP_PASSWORD}@db:5432/staff
+      SESSION_SECRET: ${SESSION_SECRET:?set in .env}
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:18700}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      # Where this server reaches Crispr One (another machine). OIDC_ISSUER is the address people's browsers use.
+      IDENTITY_URL: ${IDENTITY_URL:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-staff-hub}
+      APPS: ${APPS:-}
+      LATE_HOURS: ${LATE_HOURS:-}
+      DISPLAY_TZ: ${DISPLAY_TZ:-}
+      NOTICE: ${NOTICE:-}
+    stop_grace_period: 15s
+    ports:
+      # BIND_ADDR: a private address of this machine. Never 0.0.0.0 (up.sh refuses it).
+      - "${BIND_ADDR:-127.0.0.1}:18700:3000"
+    pids_limit: 128
+    mem_limit: 256m
+    cpus: 0.5
+    networks: [internal]
+
+volumes:
+  pgdata:
+
+networks:
+  internal:
+    ipam:
+      config:
+        - subnet: ${SUBNET:-10.90.12.0/24}      # fixed: an automatic one can collide with the network the machine is in

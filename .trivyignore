@@ -1,0 +1,4 @@
+# Known holes we accept for a time, with the reason. After the date the scan is red again.
+# busybox wget, heap overflow when an FTP download is resumed. Nobody in the container downloads anything: wget is only used by check.sh --metrics, over HTTP to 127.0.0.1.
+# The fix comes with the next official RabbitMQ image.
+CVE-2026-124747 exp:2027-02-15

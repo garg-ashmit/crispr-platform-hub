@@ -1,0 +1,21 @@
+# LAPTOP ONLY: a stand-in for the sign-in of Crispr One (http://oidc.localhost:8181/crisper). It lets anybody in as anybody, so it must NEVER start on the server:
+# it is a project of its own, nothing in up.sh knows it, and it refuses to start without the word below.
+#   THIS_IS_A_LAPTOP=yes docker compose -f docker-compose.laptop.yml up -d
+name: crisper-laptop
+services:
+  mock-oidc:
+    image: ghcr.io/navikt/mock-oauth2-server:2.1.10
+    environment:
+      SERVER_PORT: "8181"
+      JSON_CONFIG: '{"interactiveLogin": true}'
+      LAPTOP: "${THIS_IS_A_LAPTOP:?a stand-in login, never on the server}"
+    ports: ["127.0.0.1:8181:8181"]
+    mem_limit: 384m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks:
+      crisper-shared:
+        aliases: [oidc.localhost]
+networks:
+  crisper-shared:
+    external: true

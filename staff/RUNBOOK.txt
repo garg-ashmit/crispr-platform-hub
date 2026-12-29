@@ -1,0 +1,35 @@
+RUNBOOK: THE STAFF APP            commands: in staff/deploy, on the machine of the app, as the normal user
+=====================================================================================================================================
+WHAT IT IS   One page for moderators and admins: how much waits in each app, oldest first, and a button to the app's own page. It decides nothing. Project staff-hub: the app and a small PostgreSQL. Port 18700.
+WHO GETS IN  Four locks: your reverse proxy (let only a VPN or the staff's network reach this app), sign-in with Crispr One, role moderator or admin, second factor. Everybody else sees 404.
+IF IT IS DOWN   nothing else is: the moderation pages of the apps work without it.
+
+START FROM NOTHING      Needs: Linux, Docker with compose, curl, openssl. Internet for building: registry-1.docker.io, auth.docker.io, production.cloudflare.docker.com, registry.npmjs.org, dl-cdn.alpinelinux.org (443). For running: none.
+  1  put this repository on the machine. The reverse proxy must set X-Forwarded-For: then /metrics and /readyz answer 404 to browsers
+  2  cd staff/deploy ; ./up.sh      -> makes .env (mode 600) with new secrets and names what is missing
+  3  the settings, each with:   printf %s 'VALUE' | ./set-env.sh NAME
+       BIND_ADDR      10.0.0.10                                (the private address of this machine)
+       PUBLIC_URL     https://staff.example.org
+       OIDC_ISSUER    https://one.example.org                  (what browsers use)
+       IDENTITY_URL   http://10.0.0.20:18080                   (where this server reaches Crispr One)
+       APPS           one line, only the apps that run:
+         [{"id":"content-portal","name":"Content Portal","url":"https://library.example.org","api":"http://10.0.0.10:18100"},{"id":"game-lobbies","name":"Game Lobbies","url":"https://games.example.org","api":"http://10.0.0.10:18500"},{"id":"rental-service","name":"Rentals","url":"https://rent.example.org","api":"http://10.0.0.10:18400","admins_only":true}]
+         id = the name the app gives itself in its answer.   url = for browsers.   api = for this server (the reverse proxy should not show /v1/moderation/ to anybody)
+     optional: NOTICE (a sentence above every page), LATE_HOURS (48: from then on the age is coloured), DISPLAY_TZ (UTC), LOG_LEVEL, SUBNET (10.90.12.0/24, the inner network)
+  4  ./up.sh            -> "staff-hub is ready on ..."
+  5  ./check.sh         -> ALL GOOD. It also proves that every app in APPS can be reached (401 without a token)
+  Needed at Crispr One: public client "staff-hub", redirect https://staff.example.org/callback, after sign-out https://staff.example.org/ , scopes openid profile email roles. No offline_access, no secret.
+
+A NEW APP JOINS         it offers GET /v1/moderation/summary (README.md); add it to APPS, ./up.sh, ./check.sh
+"... IS NOT REACHABLE"  docker compose -p staff-hub logs app | grep "no usable answer"    -> the reason:   timeout, ECONNREFUSED: the app is down or the address is wrong      HTTP 401: it does not accept Crispr One's token
+                        HTTP 403: it does not see role or second factor      HTTP 429: more than 60 calls a minute      "another app answers": id or api is wrong      "bad ...", "not JSON": its answer breaks the contract
+NOBODY CAN SIGN IN      "Crispr One does not answer": IDENTITY_URL, or Crispr One is down.   "did not work": the log says why ("sign-in ended without a session").   404 after sign-in: that person has no role or no second factor
+
+UPDATE / WAY BACK       release.sh <commit> <previous commit>  (deploy agent), or in the setup stage the new folder and ./up.sh. Database changes only add. Back: the same with the old commit
+NEW SECRETS             ./rotate.sh     all at once; everybody signs in again.      Names: POSTGRES_PASSWORD STAFF_MIGRATE_PASSWORD STAFF_APP_PASSWORD SESSION_SECRET, only in deploy/.env
+BACKUP                  none needed: the database holds only sessions. Lost? docker compose -p staff-hub down -v ; ./up.sh ; everybody signs in again.
+DATA                    per signed-in person: user id, name, role, the two tokens of the sign-in, encrypted; at most 8 hours after the start of the session, removed at the next sign-in of anybody. The log has the user id and the time of each
+                        visit. One person's data ends by itself; at once: DELETE FROM sessions WHERE sub = '...'. No list of moderators, nothing from the apps is stored.
+                        A closed account needs no event here: Crispr One gives no new token, so its session ends after 10 minutes at the latest
+LIMITS                  app 256 MB, 0.5 CPU; database 256 MB, 0.5 CPU. An app has 2 seconds to answer; the page opens within 3
+TESTS                   npm run test:all (needs Docker or podman)      deploy/test/from-nothing.sh (throwaway machine with Docker)      deploy/test-release.sh

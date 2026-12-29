@@ -1,0 +1,53 @@
+# The message system of the platform: RabbitMQ and nothing else (project crisper-shared). No web page, no stand-in login.
+# Start it with ./up.sh, never by hand: up.sh makes the network, the operator's user and the limits.
+#
+# WHY THIS VERSION (checked in December 2026): the makers support only the newest line for free. 3.13 ended 2024-09-30, 4.2 ended 2026-07-31, 4.3 ends 2027-01-31,
+# 4.4 ends 2027-07-31. So 4.4.2, pinned by digest. A new line comes about twice a year: RUNBOOK.txt, UPDATE.
+name: crisper-shared
+
+services:
+  rabbitmq:
+    image: rabbitmq:4.4.2-alpine@sha256:8080b109cf21c965a4bc0015e93b1b64c07f435b1586a959990f7de742934b43
+    restart: unless-stopped
+    labels: { crisper.config: "${CONFIG_SUM:-}" }      # up.sh: a changed settings file makes a new container
+    user: rabbitmq:rabbitmq
+    environment:
+      # A fixed name: with the container's own (random) host name every new container would start with an EMPTY store and the waiting messages would be gone.
+      RABBITMQ_NODENAME: rabbit@localhost
+      # Erlang's own ports (4369, 25672) only inside the container. Default is every address, so every app on the network could reach them.
+      ERL_EPMD_ADDRESS: 127.0.0.1
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: -kernel inet_dist_use_interface {127,0,0,1}
+    volumes:
+      - rabbitmqdata:/var/lib/rabbitmq
+      - ./rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - ./enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+      - ./definitions.json:/etc/rabbitmq/definitions.json:ro
+    # Two kinds of callers: containers on this machine (network crisper-shared, name crisper-broker) and apps on another machine (BIND_ADDR, a private address; allow only them in the firewall). Never 0.0.0.0: up.sh refuses it.
+    ports: ["${BIND_ADDR:-127.0.0.1}:5672:5672"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 30s
+      timeout: 20s
+      retries: 4
+      start_period: 90s
+      start_interval: 5s
+    stop_grace_period: 60s
+    read_only: true
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    mem_limit: 768m
+    memswap_limit: 768m
+    cpus: 1
+    pids_limit: 512
+    ulimits: { nofile: 4096 }
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks:
+      crisper-shared:
+        aliases: [crisper-broker]     # the host name in every AMQP_URL on this machine
+
+volumes:
+  rabbitmqdata:
+
+networks:
+  crisper-shared:
+    external: true                    # made by up.sh with a fixed subnet: an automatic one can collide with the network the machine is in

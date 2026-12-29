@@ -1,0 +1,84 @@
+RUNBOOK: THE MESSAGE SYSTEM (RabbitMQ)                       every command: in this folder, on the machine of the broker, as the normal user (no sudo)
+=====================================================================================================================================
+WHAT IT IS   The post office between our apps: project crisper-shared, one container, RabbitMQ 4.4.2. An app drops an event, others pick it up; if a listener is down, its messages wait.
+             No web page. Apps on the same machine reach it as crisper-broker:5672 (Docker network crisper-shared), apps on another machine at BIND_ADDR:5672. Let the firewall allow only those machines; Docker's published
+             ports go past the normal INPUT rules, so the rule belongs into the chain DOCKER-USER.
+FILES        docker-compose.yml, rabbitmq.conf   how it runs          definitions.json   the two shared exchanges and the limits
+             apps.conf        who may send what, which queues exist   secrets/   passwords (made here, mode 600, never in git)          .env   address (no secret)
+             up.sh start/update      init-broker.sh one app: its queues, rights, password    check.sh is all well?    dlq.py dead letters    queues.py change a queue                   docker-compose.laptop.yml: NEVER on the server
+
+START FROM NOTHING
+  Needs: Linux, Docker with compose, Python 3, openssl, 2.5 GB free disk. Internet only for the image: registry-1.docker.io, auth.docker.io, production.cloudflare.docker.com (443).
+  1  put this repository on the machine (git clone, or git archive <commit> broker | ssh ... tar -x)
+  2  cd broker
+  3  BIND_ADDR=10.0.0.10 ./up.sh              (the private address of this machine; on a laptop leave BIND_ADDR away)      -> "OK: the broker runs on ..."
+  4  ./init-broker.sh <app>                   for every app you run; names: apps.conf                                    -> "OK: broker user ..."
+  5  ./check.sh                               -> "nobody listens to ..." until the apps have started, then "OK". Events are kept from step 4 on, also before the app runs
+  6  ss -tln | grep 5672                      -> only your BIND_ADDR, never 0.0.0.0 or *
+  Run any of it again at any time: a second run changes nothing.
+
+GIVE AN APP ITS PASSWORD
+  The file is secrets/<app>.amqp. Copy it over ssh from file to file. Never through a chat, a ticket or a command line.
+  Address:  amqp://<app>:<password>@crisper-broker:5672/     from another machine: amqp://<app>:<password>@<BIND_ADDR>:5672/
+
+ROTATE A PASSWORD
+  1  ./init-broker.sh --rotate <app>          the old password is dead at once and the app's connections are closed. Its events wait in its outbox, nothing is lost
+  2  give the app the new password (above) and restart it          3  ./check.sh
+  The operator's password (only dlq.py uses it):  rm secrets/operator.amqp ; ./up.sh
+  An app leaves:  ./init-broker.sh --remove <app>   Its queues stay and fill up (200 MB each at most). Delete each: docker exec crisper-shared-rabbitmq-1 rabbitmqctl delete_queue <queue>
+                  (names: ./queues.py names <app>), and take its lines out of apps.conf
+
+WHAT AN APP MAY DO      it creates NOTHING (no assertExchange, assertQueue, bindQueue). At the start it only looks, and waits with growing pauses when something is missing:
+  sender                checkExchange crisper.events          (only apps that send: for the others even looking is refused)
+  listener              checkQueue <queue>, <queue>.dlq and, with a retry time, <queue>.retry and checkExchange <first part of the queue name>.retry        NOT crisper.dlx: refused, and not needed
+  retry                 publish to <first part>.retry with the key "<queue>.retry", then confirm the original.      give up: nack without requeue -> <queue>.dlq
+
+CHANGE A QUEUE   (first the line in apps.conf, in git)
+  A new event, an event less, a new queue      ./init-broker.sh <app>          nothing stops, no message is touched
+  Another retry time, or other settings        RabbitMQ cannot change a queue that exists; it is made again and the messages wait in <queue>.hold meanwhile:
+      1 stop the app      2 ./queues.py change <queue>  -> "OK: ... message(s) kept"      3 start the app      4 ./check.sh
+      If step 2 stops half way, run it again. A message may come twice, never zero times (apps ignore an id they know). Its count of attempts starts again.
+  Another name                                 add the new line and keep the old one; ./init-broker.sh <app>; change the app to the new name; when the old queue is empty delete it (above) and its line.
+                                               In between both queues get every event: the app ignores the second one by its id
+
+WATCHING
+  ./check.sh            "OK" or "PROBLEM: ..." (exit 1). Run it every few minutes; it remembers the last counts in .check/
+  ./check.sh --metrics  numbers for Prometheus. Not published: the port answers only inside the container
+  docker compose -p crisper-shared logs --tail 100 rabbitmq       the log. No message content in it
+
+READ A DEAD LETTER, MOVE IT BACK
+  A message lands in <queue>.dlq when it is broken or failed too often. Look at every one; do not let them lie: after 30 days or above 10,000 the oldest are deleted. A lost "user.deleted" means a person's data stays.
+  1  ./dlq.py show <queue>.dlq                time, type, id, reason. With --full also the content (user ids: not into a chat)
+  2  find the cause in the app's log (same id), fix it
+  3  ./dlq.py back <queue>.dlq <id>           back into its queue, with all attempts again (--all for every one). Look at type and producer first: do not move back what the app never should have got
+     ./dlq.py drop <queue>.dlq <id>           delete it for good
+
+UPDATE THE VERSION   (twice a year: the makers support only the newest line. 4.4 ends 2027-07-31. Look at https://www.rabbitmq.com/release-information)
+  1  read the release notes; change the image line in docker-compose.yml: version AND digest (docker buildx imagetools inspect rabbitmq:<version>-alpine)
+  2  push; CI must be green (all tests run against the new version, and the image is scanned). Let the apps test with the same version
+  3  on the server put the new commit there and run ./up.sh. The broker is away for about half a minute; senders keep their events, waiting messages stay
+  4  ./check.sh
+  WAY BACK  within 4.4.x: the old commit and ./up.sh. From a newer line to an older one RabbitMQ does not start on its data: start empty (below), or restore a copy of the machine.
+
+START AGAIN WITH AN EMPTY BROKER   (data damaged, or way back over a line)
+  Waiting messages are lost; the truth is in each app's database. 1 stop the apps if you can   2 docker compose -p crisper-shared down -v      3 ./up.sh, then ./init-broker.sh for each app (passwords stay the same)
+  4 start the apps (their queues are there since step 3)   5 what was lost: the sender sets sent_at back to null for that time; listeners ignore what they know
+
+WHEN SOMETHING IS WRONG
+  "memory or disk alarm"                 senders are stopped, listeners go on. df -h ; free disk (needs 2 GB) ; which queue is large: docker exec crisper-shared-rabbitmq-1 rabbitmqctl list_queues name messages message_bytes
+  "queue ... is missing", "does not      ./init-broker.sh <app>, as the message says: makes it again. Somebody with the operator's password or rabbitmqctl took it away: ask who
+  get ...", "not in apps.conf"
+  "exchange ... is missing" or           ./up.sh AT ONCE: makes the exchange again and sets all rights and bindings (RabbitMQ forgets them with the exchange; without them an app could send every event). No app has to restart.
+  "the rights of ... are not those"      No app can do this. Find out who did
+  "a change of ... is not finished"      ./queues.py change <queue> again
+  "nobody listens to ..." / "grows"      the app is down or slow. The messages are safe
+  ACCESS_REFUSED in an app's log         it used a name, a routing key or an exchange it has no right to. or it tried to CREATE something. Compare with WHAT AN APP MAY DO and apps.conf. Never give more rights to make an error go away: ask why the app needs it
+  "exists with other settings"           CHANGE A QUEUE, above
+  the app cannot connect any more        20 connections per app is the limit: docker exec crisper-shared-rabbitmq-1 rabbitmqctl list_connections user state | sort | uniq -c
+  the broker does not start              docker compose -p crisper-shared logs rabbitmq
+
+LIMITS       memory 768 MB (senders stop at 400 MB), 1 CPU, 2 GB disk must stay free, message 256 KB, dead letters 10,000 / 50 MB / 30 days per queue, any queue 200 MB, 100 queues, 20 connections per app, 200 in all.
+BACKUP       none of its own: The truth is in each app's database and outbox.
+DATA         events hold user ids, course and file names, reasons; no passwords, no e-mail address. They stay until the app took them; dead letters at most 30 days. One person's data cannot be searched for here; it ends with those times.
+SECRETS      secrets/operator.amqp (up.sh), secrets/<app>.amqp (init-broker.sh). Changed as above.
+TESTS        test/run.sh and test/release-test.sh on a throwaway machine with Docker and Node 22 (on GitHub: workflow ci, started by hand; a push only runs the short checks).

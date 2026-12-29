@@ -1,0 +1,12 @@
+# secrets and what the scripts write
+.env
+.env.*
+secrets/
+*.amqp
+.check/
+DEPLOYED
+node_modules/
+dist/
+__pycache__/
+# notes about a real installation never belong here (.github/check-public.sh)
+/notes/
