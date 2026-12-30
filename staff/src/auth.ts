@@ -10,7 +10,10 @@ import { hash, random, sealer } from './seal.js';
  * So a role that was taken away is gone here after 10 minutes at the latest.
  */
 export interface Staff { sub: string; name: string; admin: boolean; csrf: string; accessToken: string }
-export type Found = { state: 'ok'; staff: Staff } | { state: 'renew'; sub: string; until: Date } | { state: 'none' } | { state: 'ended' };
+export type Found = { state: 'ok'; staff: Staff; draft: boolean } | { state: 'renew'; sub: string; until: Date; csrf: string } | { state: 'none' } | { state: 'ended' };
+
+/** What somebody typed when the token was just over: kept, encrypted, until the new token is there. Never an authenticator code. */
+export interface Draft { path: string; fields: Record<string, string> }
 
 /** Shown to the person; the reason goes into the log. */
 export class SignInError extends Error {
@@ -18,7 +21,7 @@ export class SignInError extends Error {
 }
 
 interface Discovery { issuer: string; authorization_endpoint: string; token_endpoint: string; jwks_uri: string; end_session_endpoint?: string }
-interface Flow { state: string; verifier: string; nonce: string; at: number; mustLogin: boolean; sub?: string; until?: number }
+interface Flow { state: string; verifier: string; nonce: string; at: number; mustLogin: boolean; back: string; sub?: string; until?: number }
 interface Sealed { name: string; admin: boolean; access: string; id: string }
 
 const MFA = 'urn:crisper:mfa', AUDIENCE = 'urn:crisper:api';
@@ -51,9 +54,9 @@ export class Auth {
   }
 
   /** Begins a sign-in. mustLogin: Crispr One must really ask again (our session ended). renew: only a new token for a running session. */
-  async begin(o: { mustLogin?: boolean; renew?: { sub: string; until: Date } }): Promise<{ url: string; state: string; flow: string }> {
+  async begin(o: { mustLogin?: boolean; back?: string; renew?: { sub: string; until: Date } }): Promise<{ url: string; state: string; flow: string }> {
     const d = await this.discovery();
-    const f: Flow = { state: random(), verifier: random(), nonce: random(16), at: Date.now(), mustLogin: o.mustLogin === true, ...(o.renew ? { sub: o.renew.sub, until: o.renew.until.getTime() } : {}) };
+    const f: Flow = { state: random(), verifier: random(), nonce: random(16), at: Date.now(), mustLogin: o.mustLogin === true, back: o.back ?? '/', ...(o.renew ? { sub: o.renew.sub, until: o.renew.until.getTime() } : {}) };
     const u = new URL(d.authorization_endpoint);
     u.search = new URLSearchParams({
       client_id: this.c.clientId, response_type: 'code', redirect_uri: this.redirectUri, scope: 'openid profile email roles', state: f.state, nonce: f.nonce,
@@ -72,7 +75,7 @@ export class Auth {
   }
 
   /** Ends a sign-in. undefined: a real person, but not staff with a second factor. No session is made then. */
-  async finish(code: string, state: string, cookie: string | undefined, oldSession: string | undefined): Promise<{ id: string; sub: string } | undefined> {
+  async finish(code: string, state: string, cookie: string | undefined, oldSession: string | undefined): Promise<{ id: string; sub: string; back: string } | undefined> {
     // The cookie proves that this browser began this sign-in. The code works once: Crispr One sees to that.
     const flow = cookie ? this.box.open<Flow>(Buffer.from(cookie, 'base64url'), 'sign-in') : undefined;
     if (!flow || flow.state !== state || flow.at < Date.now() - 900_000) throw new SignInError('expired', 'unknown or old sign-in');
@@ -93,7 +96,11 @@ export class Auth {
     // The person could take "prompt=login" out of the address: the time of the sign-in is in the token.
     if (flow.mustLogin && !(Number(id.auth_time) * 1000 >= flow.at - 60_000)) throw new SignInError('failed', 'no new sign-in, although one was asked for');
 
-    if (oldSession) await this.pool.query('DELETE FROM sessions WHERE id_hash = $1', [hash(oldSession)]);
+    let draft: Draft | undefined;
+    if (oldSession) {
+      const old = hash(oldSession), { rows: [r] } = await this.pool.query<{ sub: string; draft: Buffer | null }>('DELETE FROM sessions WHERE id_hash = $1 RETURNING sub, draft', [old]);
+      if (r?.draft && r.sub === access.sub) draft = this.box.open<Draft>(r.draft, `draft ${old}`);                                // never for another person
+    }
     await this.pool.query('DELETE FROM sessions WHERE expires_at < now()');
     // What counts is the ACCESS token: it is what the apps look at.
     const roles = strings(access.roles), admin = roles.includes('admin');
@@ -103,22 +110,44 @@ export class Auth {
     const sub = access.sub!, sid = random(), key = hash(sid);
     const until = flow.until && flow.sub === sub ? new Date(flow.until) : new Date(Date.now() + this.c.sessionHours * 3_600_000);
     const sealed: Sealed = { name: typeof id.name === 'string' ? id.name.slice(0, 100) : '', admin, access: tok.access_token, id: tok.id_token };
-    await this.pool.query('INSERT INTO sessions (id_hash, sub, csrf, sealed, access_expires_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6)', [key, sub, random(), this.box.seal(sealed, key), accessUntil, until]);
-    return { id: sid, sub };
+    await this.pool.query('INSERT INTO sessions (id_hash, sub, csrf, sealed, access_expires_at, expires_at, draft) VALUES ($1, $2, $3, $4, $5, $6, $7)', [key, sub, random(), this.box.seal(sealed, key), accessUntil, until, draft ? this.box.seal(draft, `draft ${key}`) : null]);
+    return { id: sid, sub, back: flow.back ?? '/' };
   }
 
   async find(sid: string | undefined): Promise<Found> {
     if (!sid) return { state: 'none' };
     if (sid.length > 100) return { state: 'ended' };
     const key = hash(sid);
-    const { rows: [s] } = await this.pool.query<{ sub: string; csrf: string; sealed: Buffer; expires_at: Date; fresh: boolean }>(
+    const { rows: [s] } = await this.pool.query<{ sub: string; csrf: string; sealed: Buffer; expires_at: Date; fresh: boolean; has_draft: boolean }>(
       `UPDATE sessions SET last_seen_at = now() WHERE id_hash = $1 AND expires_at > now() AND last_seen_at > now() - make_interval(mins => $2)
-       RETURNING sub, csrf, sealed, expires_at, access_expires_at > now() AS fresh`, [key, this.c.idleMinutes]);
+       RETURNING sub, csrf, sealed, expires_at, access_expires_at > now() AS fresh, draft IS NOT NULL AS has_draft`, [key, this.c.idleMinutes]);
     if (!s) return { state: 'ended' };
-    if (!s.fresh) return { state: 'renew', sub: s.sub, until: s.expires_at };
+    if (!s.fresh) return { state: 'renew', sub: s.sub, until: s.expires_at, csrf: s.csrf };
     const x = this.box.open<Sealed>(s.sealed, key);
-    return x ? { state: 'ok', staff: { sub: s.sub, csrf: s.csrf, name: x.name, admin: x.admin, accessToken: x.access } } : { state: 'ended' };
+    return x ? { state: 'ok', draft: s.has_draft, staff: { sub: s.sub, csrf: s.csrf, name: x.name, admin: x.admin, accessToken: x.access } } : { state: 'ended' };
   }
+
+  async keepDraft(sid: string, d: Draft): Promise<void> {
+    const key = hash(sid);
+    await this.pool.query('UPDATE sessions SET draft = $2 WHERE id_hash = $1', [key, this.box.seal(d, `draft ${key}`)]);
+  }
+
+  /** Gives the draft once, and only to the page it belongs to. */
+  async takeDraft(sid: string, path: string): Promise<Record<string, string> | undefined> {
+    const key = hash(sid);
+    const { rows: [r] } = await this.pool.query<{ draft: Buffer }>('SELECT draft FROM sessions WHERE id_hash = $1 AND draft IS NOT NULL', [key]);
+    if (!r) return undefined;
+    await this.pool.query('UPDATE sessions SET draft = NULL WHERE id_hash = $1', [key]);
+    const d = this.box.open<Draft>(r.draft, `draft ${key}`);
+    return d?.path === path ? d.fields : undefined;
+  }
+
+  /** Crispr One did not accept the token any more: the session is of no use. */
+  async drop(sid: string): Promise<void> { await this.pool.query('DELETE FROM sessions WHERE id_hash = $1', [hash(sid)]); }
+
+  /** Something the browser carries for us and cannot read or change. Tied to the person. */
+  seal(value: unknown, what: string, sub: string): string { return this.box.seal(value, `${what} ${sub}`).toString('base64url'); }
+  open<T>(text: string | undefined, what: string, sub: string): T | undefined { return text ? this.box.open<T>(Buffer.from(text, 'base64url'), `${what} ${sub}`) : undefined; }
 
   /** Ends the session here and gives the address that ends it at Crispr One too. */
   async signOut(sid: string, csrf: string): Promise<string | undefined> {

@@ -61,11 +61,15 @@ services:
       OIDC_ISSUER: ${OIDC_ISSUER:-}
       # Where this server reaches Crispr One (another machine). OIDC_ISSUER is the address people's browsers use.
       IDENTITY_URL: ${IDENTITY_URL:-}
+      # The staff API of Crispr One: accounts, help requests, people, tokens, clubs. Empty: IDENTITY_URL.
+      CRISPER_ONE_API_URL: ${CRISPER_ONE_API_URL:-}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-staff-hub}
       APPS: ${APPS:-}
       LATE_HOURS: ${LATE_HOURS:-}
       DISPLAY_TZ: ${DISPLAY_TZ:-}
       NOTICE: ${NOTICE:-}
+      CREATED_BY: ${CREATED_BY:-}
+      REPO_URL: ${REPO_URL:-}
     stop_grace_period: 15s
     ports:
       # BIND_ADDR: a private address of this machine. Never 0.0.0.0 (up.sh refuses it).

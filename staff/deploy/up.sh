@@ -15,6 +15,7 @@ case "$(val BIND_ADDR)" in 0.0.0.0|::|\*) echo "$P: BIND_ADDR must be one intern
 if [ -z "$(val IMAGE_REPO)" ]; then
   BUILD=(nice -n 19); command -v ionice >/dev/null && BUILD+=(ionice -c3)
   "${BUILD[@]}" docker compose -p "$P" --profile job build migrate
+  if git rev-parse --verify -q HEAD >/dev/null 2>&1; then git rev-parse HEAD > ../DEPLOYED; fi          # for check.sh: which commit this is
 fi
 dc run --rm --no-deps -T app node dist/check-config.js </dev/null || { echo "$P: nothing was changed. Correct it with ./set-env.sh NAME and run this again" >&2; exit 3; }
 dc up -d --wait db

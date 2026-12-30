@@ -8,6 +8,8 @@ export interface StaffApp {
   /** where this server asks it */
   api: string;
   adminsOnly: boolean;
+  /** kinds whose page is in THIS app (only Crispr One: people, tokens and help requests are its own, the pages are here) */
+  own?: Record<string, string>;
 }
 
 export interface Config {
@@ -20,6 +22,8 @@ export interface Config {
   issuer: string;
   /** where this SERVER reaches Crispr One (another machine) */
   identityUrl: string | undefined;
+  /** the staff API of Crispr One (README.md) */
+  one: StaffApp;
   clientId: string;
   sessionSecret: string;
   sessionHours: number;
@@ -30,6 +34,9 @@ export interface Config {
   lateHours: number;
   timeZone: string;
   notice: string | undefined;
+  /** footer: "Created by ..." and "Star the repo"; empty: not shown */
+  createdBy: string | undefined;
+  repoUrl: string | undefined;
 }
 
 const LOCAL = ['localhost', '127.0.0.1', '[::1]'];
@@ -69,17 +76,25 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const publicUrl = base(env.PUBLIC_URL || 'http://localhost:18700', 'PUBLIC_URL');
   const issuer = need(env, 'OIDC_ISSUER').replace(/\/$/, '');
   const production = (env.ENV_NAME || 'dev') !== 'dev' || !isLocal(new URL(publicUrl).hostname);
+  const identityUrl = env.IDENTITY_URL ? base(env.IDENTITY_URL, 'IDENTITY_URL') : undefined;
   const c: Config = {
     service: 'staff-hub', production, port: whole(env, 'PORT', 3000, 1, 65535), logLevel: env.LOG_LEVEL || 'info',
     databaseUrl: need(env, 'DATABASE_URL'), publicUrl, issuer,
-    identityUrl: env.IDENTITY_URL ? base(env.IDENTITY_URL, 'IDENTITY_URL') : undefined,
+    identityUrl,
+    one: {
+      id: 'crisper-one', name: 'Crispr One', url: new URL(issuer).origin, adminsOnly: false, own: { accounts: '/accounts', help: '/help', clubs: '/clubs' },
+      api: env.CRISPER_ONE_API_URL ? base(env.CRISPER_ONE_API_URL, 'CRISPER_ONE_API_URL') : identityUrl ?? new URL(issuer).origin,
+    },
     clientId: env.OIDC_CLIENT_ID || 'staff-hub',
     sessionSecret: need(env, 'SESSION_SECRET'),
     sessionHours: whole(env, 'SESSION_HOURS', 8, 1, 8), idleMinutes: whole(env, 'IDLE_MINUTES', 30, 1, 30),
     apps: parseApps(env.APPS), appTimeoutMs: whole(env, 'APP_TIMEOUT_MS', 2000, 100, 2500), lateHours: whole(env, 'LATE_HOURS', 48, 1, 1000),
     timeZone: env.DISPLAY_TZ || 'UTC', notice: env.NOTICE?.trim() || undefined,
+    createdBy: env.CREATED_BY?.trim().slice(0, 60) || undefined, repoUrl: env.REPO_URL?.trim() || undefined,
   };
   if (c.sessionSecret.length < 32) throw new Error('SESSION_SECRET must be at least 32 characters');
+  if (c.repoUrl && !/^https:\/\/[\w.-]+(\/[\w./-]*)?$/.test(c.repoUrl)) throw new Error('REPO_URL must be an https address');
+  if (c.apps.some((a) => a.id === c.one.id)) throw new Error('APPS must not name crisper-one: it is always asked, at CRISPER_ONE_API_URL');
   new Intl.DateTimeFormat('en', { timeZone: c.timeZone });
   if (production) {
     const bad: string[] = [];

@@ -5,7 +5,7 @@ Two small, separate programs for a platform of student-club web apps. They share
 | | What it does | Built with |
 |---|---|---|
 | **`broker/`** the message system | Apps tell each other what happened ("upload approved") without waiting for each other. Each app has its own user that can do only what one table allows. | RabbitMQ 4.4, Bash, Python (standard library only) |
-| **`staff/`** the staff app | One page for moderators and admins: how much waits in every app, oldest first, with a button to the right place. | TypeScript, Fastify, PostgreSQL |
+| **`staff/`** the staff app | For moderators and admins: how much waits in every app, oldest first, with a button to the right place; accounts and help requests; for admins also people, tokens and club requests. | TypeScript, Fastify, PostgreSQL |
 
 ![The page "Waiting" on a laptop and a phone, with example numbers](docs/waiting.png)
 
@@ -48,6 +48,8 @@ An event is JSON: `id` (uuid), `type` (also the routing key, e.g. `upload.approv
 
 - **Sign-in** with the platform's OpenID Connect provider ("Crispr One", not part of this repository): authorization code with PKCE. Only the role `moderator` or `admin` with a proven second factor gets in; everybody else sees a 404.
 - **No power of its own.** It asks every app with the token of the person who looks, and the app checks that token itself. There is no master key and no access to another database.
+- **People, tokens and help requests belong to Crispr One.** The pages here only show them and pass on what the person decides, over Crispr One's staff API (`/v1/staff/...`). Nothing of it is stored here. Moderators do not see the admins' pages, and Crispr One refuses them too.
+- **Big steps are checked first.** Giving tokens to many people shows how many and some names before anything happens; then it needs a reason and a fresh code from the authenticator app. The code is passed on, never stored or logged. A form that is sent twice is done once.
 - **Short trust.** Access tokens live 10 minutes and no refresh token is kept, so a role that was taken away is gone after 10 minutes at the latest. Sessions are stored encrypted, end after 30 minutes without use, and after 8 hours in any case.
 - **Honest numbers.** An app that is down, slow or answers something odd is shown as "not reachable", never as 0. The page opens within 3 seconds even if all of them hang.
 - **No JavaScript** in the browser.
@@ -76,7 +78,8 @@ The scripts that install something refuse to run where an installation already e
 ## What is not done
 
 - It has not run for real users yet.
-- The staff app only shows and links. Giving and taking roles, a log and a system page are ideas, not code.
+- A log of who did what and a system page are ideas, not code. Crispr One keeps its own log of every change.
+- The pages with Crispr One's staff API were tested with a stand-in (`staff/dev/one-stub.mjs`), not yet with the real one.
 - One broker, no cluster and no TLS: it is meant for one private network.
 - The login provider and the other apps are separate projects. The tests here use stand-ins for them.
 - Memory and speed under heavy load have not been measured.

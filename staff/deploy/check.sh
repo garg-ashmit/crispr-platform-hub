@@ -14,7 +14,7 @@ is "Crispr One answers, and a visitor is sent there" "curl -sS -m 8 -o /dev/null
 is "an unknown address is 404" "[ \"\$(curl -sS -m 5 -o /dev/null -w '%{http_code}' $(base_url)/admin)\" = 404 ]"
 is "metrics are closed for what comes through the gate" "[ \"\$(curl -sS -m 5 -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 10.0.0.1' $(base_url)/metrics)\" = 404 ]"
 # Can the app reach the others? Without a token every one must answer 401; anything else means a wrong address or a closed firewall.
-while read -r id code; do is "$id refuses a call without a token (401), so it is reachable" "[ '$code' = 401 ]"; done < <(dc exec -T app node -e "Promise.all(JSON.parse(process.env.APPS).map(a=>fetch(a.api+'/v1/moderation/summary',{signal:AbortSignal.timeout(3000),redirect:'manual'}).then(r=>r.status,()=>'none').then(s=>console.log(a.id,s))))" </dev/null)
+while read -r id code; do is "$id refuses a call without a token (401), so it is reachable" "[ '$code' = 401 ]"; done < <(dc exec -T app node -e "Promise.all([{id:'crisper-one',api:process.env.CRISPER_ONE_API_URL||process.env.IDENTITY_URL},...JSON.parse(process.env.APPS)].map(a=>fetch(a.api+'/v1/moderation/summary',{signal:AbortSignal.timeout(3000),redirect:'manual'}).then(r=>r.status,()=>'none').then(s=>console.log(a.id,s))))" </dev/null)
 want="$(val BIND_ADDR)"; want="${want:-127.0.0.1}:18700"
 is "one port is published, on $want" "[ \"\$(docker ps --filter label=com.docker.compose.project=$P --format '{{.Ports}}' | grep -oE '[^ ,]+->' | sort -u)\" = '$want->' ]"
 safe() { # one container: prints what is wrong with it
@@ -28,5 +28,6 @@ for c in $(dc ps -q); do
   is "$n: not root, read-only, no rights, limited${wrong:+: $wrong}" "[ -z \"\$wrong\" ]"
 done
 is ".env can be read by its owner only" "[ \"\$(stat -c %a .env)\" = 600 ]"
-[ $bad = 0 ] && echo "ALL GOOD ($(cat ../DEPLOYED 2>/dev/null || val IMAGE_TAG))" || echo "SOMETHING IS WRONG: docker compose -p $P logs <name>"
+which="$(cat ../DEPLOYED 2>/dev/null || cat ../../DEPLOYED 2>/dev/null || git rev-parse HEAD 2>/dev/null || val IMAGE_TAG)"
+[ $bad = 0 ] && echo "ALL GOOD (${which:-commit unknown})" || echo "SOMETHING IS WRONG: docker compose -p $P logs <name>"
 exit $bad

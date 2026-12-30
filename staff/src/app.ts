@@ -7,12 +7,13 @@ import { Auth, SignInError } from './auth.js';
 import type { Config } from './config.js';
 import { messagePage, notFoundPage, waitingPage } from './view.js';
 import { askAll } from './waiting.js';
+import { staffPages } from './routes.js';
 
 const ASSETS: Record<string, string> = { 'app.css': 'text/css; charset=utf-8', 'logo.png': 'image/png', 'montserrat.woff2': 'font/woff2' };
 
 export function buildApp(c: Config, pool: Pool, o: { log?: { write(line: string): void } | false } = {}): FastifyInstance {
   const app = Fastify({
-    bodyLimit: 2048, logController: new LogController({ requestIdLogLabel: 'request_id' }), requestTimeout: 15_000, forceCloseConnections: true,
+    bodyLimit: 64 * 1024, logController: new LogController({ requestIdLogLabel: 'request_id' }), requestTimeout: 15_000, forceCloseConnections: true,
     genReqId: (req) => { const v = req.headers['x-request-id']; return typeof v === 'string' && /^[\w-]{8,64}$/.test(v) ? v : randomUUID(); },
     logger: o.log === false ? false : {
       level: c.logLevel, base: { service: c.service }, messageKey: 'msg', timestamp: () => `,"ts":"${new Date().toISOString()}"`, formatters: { level: (level) => ({ level }) }, ...(o.log ? { stream: o.log } : {}),
@@ -30,7 +31,7 @@ export function buildApp(c: Config, pool: Pool, o: { log?: { write(line: string)
   const html = (reply: FastifyReply, status: number, page: string) => reply.code(status).type('text/html; charset=utf-8').send(page);
   const notFound = (reply: FastifyReply) => html(reply, 404, notFoundPage(c));
 
-  const csp = `default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; form-action 'self' ${new URL(c.issuer).origin}; base-uri 'none'; frame-ancestors 'none'`;
+  const csp = `default-src 'none'; style-src 'self'; img-src 'self'; media-src 'self'; font-src 'self'; form-action 'self' ${new URL(c.issuer).origin}; base-uri 'none'; frame-ancestors 'none'`;
   app.addHook('onRequest', async (req, reply) => {
     reply.headers({ 'content-security-policy': csp, 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'cache-control': 'no-store', 'x-request-id': req.id, 'cross-origin-opener-policy': 'same-origin', 'permissions-policy': 'camera=(), microphone=(), geolocation=()' });
     if (secure) reply.header('strict-transport-security', 'max-age=31536000');
@@ -67,7 +68,7 @@ export function buildApp(c: Config, pool: Pool, o: { log?: { write(line: string)
       return reply.header('set-cookie', cookie(flowName(state), flow, 900)).redirect(url, 303);
     }
     const { staff } = found, now = new Date();
-    const got = await askAll(c.apps, staff.admin, staff.accessToken, c.appTimeoutMs, req.id);
+    const got = await askAll([c.one, ...c.apps], staff.admin, staff.accessToken, c.appTimeoutMs, req.id);
     for (const a of got) {
       answers.inc({ app: a.app.id, result: a.items ? 'ok' : 'not_reachable' });
       if (!a.items) req.log.warn({ app: a.app.id, reason: a.why }, 'an app gave no usable answer');
@@ -86,7 +87,7 @@ export function buildApp(c: Config, pool: Pool, o: { log?: { write(line: string)
       return notFound(reply.header('set-cookie', [drop, cookie(SID, '', 0)]));
     }
     signIns.inc({ result: 'ok' }); req.log.info({ sub: session.sub }, 'signed in');
-    return reply.header('set-cookie', [drop, cookie(SID, session.id)]).redirect('/', 303);
+    return reply.header('set-cookie', [drop, cookie(SID, session.id)]).redirect(session.back, 303);
   });
 
   app.post('/logout', async (req, reply) => {
@@ -94,6 +95,12 @@ export function buildApp(c: Config, pool: Pool, o: { log?: { write(line: string)
     const to = sid && csrf ? await auth.signOut(sid, csrf) : undefined;
     if (!to) return html(reply, 403, messagePage(c, 'error'));
     return reply.header('set-cookie', cookie(SID, '', 0)).redirect(to, 303);
+  });
+
+  staffPages(app, {
+    c, auth, html, notFound, sid: (req) => cookies(req)[SID], jar: cookies, noteCookie: `${SID}-note`, cookie,
+    signIn: async (reply, o) => { const { url, state, flow } = await auth.begin(o); return reply.header('set-cookie', cookie(flowName(state), flow, 900)).redirect(url, 303); },
+    ended: (reply) => html(reply.header('set-cookie', cookie(SID, '', 0)), 401, messagePage(c, 'refused')),
   });
   return app;
 }

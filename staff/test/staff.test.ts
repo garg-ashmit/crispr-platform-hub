@@ -3,6 +3,7 @@ import type pg from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { sealer } from '../src/seal.js';
+import { oneStub } from '../dev/one-stub.mjs';
 import { Browser, DB, fakeApp, issuer, person, pool, settings, type Person } from './world.js';
 
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
@@ -18,7 +19,7 @@ describe.skipIf(!DB)('staff app', () => {
   afterAll(async () => { one.close(); for (const a of all()) a.close(); await db.end(); });
   beforeEach(async () => {
     await db.query('TRUNCATE sessions');
-    log = []; one.spoil = {}; one.down = false;
+    log = []; one.spoil = {}; one.down = false; one.api = oneStub();
     portal.reply = { app: 'content-portal', items: [item('Papers waiting', 12, ago(3 * 1440 + 5)), item('Links waiting', 3, ago(301))] };
     games.reply = { app: 'game-lobbies', items: [item('Player reports', 2, ago(1500), '/mod')] };
     rent.reply = { app: 'rental-service', items: [item('Rentals with a problem', 0, null, '/admin?problems=1')] };
@@ -59,7 +60,7 @@ describe.skipIf(!DB)('staff app', () => {
       const b = await signedIn(person(['moderator'])), r = await b.go('/');
       expect(r.statusCode).toBe(200);
       expect(r.body.indexOf('Papers waiting')).toBeLessThan(r.body.indexOf('Player reports')); expect(r.body.indexOf('Player reports')).toBeLessThan(r.body.indexOf('Links waiting'));
-      expect(r.body).toContain('17 things wait'); expect(r.body).toContain('>3 days<'); expect(r.body).toContain('>1 day<'); expect(r.body).toContain('>5 hours<');
+      expect(r.body).toContain('22 things wait'); expect(r.body).toContain('>3 days<'); expect(r.body).toContain('>1 day<'); expect(r.body).toContain('>5 hours<');
       expect(r.body).toContain('href="https://library.example/moderate"'); expect(r.body).toContain('href="https://games.example/mod"');
       expect(r.body).toContain('>Moderator<'); expect(r.body).not.toContain('Rentals'); expect(rent.seen).toEqual([]);
     });
@@ -107,7 +108,7 @@ describe.skipIf(!DB)('staff app', () => {
       const p = await page(); expect(p.ms).toBeLessThan(3000); expect(p.body).not.toContain('Nothing waits'); expect(p.body.match(/is not reachable/g)).toHaveLength(2);
     });
     it('nothing waits: says so; with one app missing it says only "in the apps that answered"', async () => {
-      portal.reply = { app: 'content-portal', items: [item('Papers waiting', 0, null)] }; games.reply = { app: 'game-lobbies', items: [item('Player reports', 0, null, '/mod')] };
+      portal.reply = { app: 'content-portal', items: [item('Papers waiting', 0, null)] }; games.reply = { app: 'game-lobbies', items: [item('Player reports', 0, null, '/mod')] };  one.api.accounts = []; one.api.help = [];
       expect((await page()).body).toContain('Nothing waits.'); games.reply = hang; expect((await page()).body).toContain('Nothing waits in the apps that answered.');
     });
     it('text from an app is text, never HTML', async () => {

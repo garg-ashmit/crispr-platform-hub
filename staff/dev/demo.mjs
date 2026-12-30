@@ -6,11 +6,14 @@ import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import pg from 'pg';
 import { buildApp } from '../dist/app.js';
 import { loadConfig } from '../dist/config.js';
+import { oneStub } from './one-stub.mjs';
 
-const ISS = 'http://localhost:18080', { publicKey, privateKey } = await generateKeyPair('ES256'), jwk = { ...(await exportJWK(publicKey)), kid: 'k', alg: 'ES256' }, codes = new Map();
+const ISS = 'http://localhost:18080', { publicKey, privateKey } = await generateKeyPair('ES256'), jwk = { ...(await exportJWK(publicKey)), kid: 'k', alg: 'ES256' }, codes = new Map(), stub = oneStub();
+const who = (token) => { try { return JSON.parse(Buffer.from(token.split('.')[1], 'base64url')); } catch { return undefined; } };          // the stand-in believes every token
 const sign = (claims, aud, sub) => new SignJWT(claims).setProtectedHeader({ alg: 'ES256', kid: 'k' }).setIssuer(ISS).setAudience(aud).setSubject(sub).setIssuedAt().setExpirationTime('10m').sign(privateKey);
 const json = (r, v, s = 200) => { r.writeHead(s, { 'content-type': 'application/json' }); r.end(JSON.stringify(v)); };
 createServer(async (q, r) => {
+  if (await stub.handle(q, r, who)) return;
   const u = new URL(q.url, ISS), p = u.searchParams;
   if (u.pathname === '/.well-known/openid-configuration') return json(r, { issuer: ISS, authorization_endpoint: `${ISS}/auth`, token_endpoint: `${ISS}/token`, jwks_uri: `${ISS}/jwks`, end_session_endpoint: `${ISS}/end` });
   if (u.pathname === '/jwks') return json(r, { keys: [jwk] });
@@ -27,7 +30,7 @@ createServer(async (q, r) => {
     const code = new URLSearchParams(b).get('code'), c = codes.get(code); codes.delete(code);
     if (!c) return json(r, { error: 'invalid_grant' }, 400);
     const sub = randomUUID();
-    return json(r, { id_token: await sign({ nonce: c.nonce, name: 'Demo Person', auth_time: Math.floor(Date.now() / 1000) }, 'staff-hub', sub), access_token: await sign({ roles: [c.role], ...(c.mfa ? { acr: 'urn:crisper:mfa' } : {}) }, 'urn:crisper:api', sub) });
+    return json(r, { id_token: await sign({ nonce: c.nonce, name: 'Demo Person', auth_time: Math.floor(Date.now() / 1000) }, 'staff-hub', sub), access_token: await sign({ name: 'Demo Person', roles: [c.role], ...(c.mfa ? { acr: 'urn:crisper:mfa' } : {}) }, 'urn:crisper:api', sub) });
   }
   json(r, {}, 404);
 }).listen(18080, '127.0.0.1');
@@ -39,5 +42,5 @@ const APPS = JSON.stringify([
   { id: 'game-lobbies', name: 'Game Lobbies', url: 'http://localhost:18500', api: await app('game-lobbies', [['Player reports', 2, 1500]]) },
   { id: 'rental-service', name: 'Rentals', url: 'http://localhost:18400', api: await app('rental-service'), admins_only: true }]);
 const DATABASE_URL = process.env.DATABASE_URL ?? 'postgres://staff_app:test@127.0.0.1:55462/staff';
-await buildApp(loadConfig({ DATABASE_URL, SESSION_SECRET: randomUUID() + randomUUID(), OIDC_ISSUER: ISS, APPS, LOG_LEVEL: 'warn' }), new pg.Pool({ connectionString: DATABASE_URL })).listen({ host: '127.0.0.1', port: 18700 });
+await buildApp(loadConfig({ DATABASE_URL, SESSION_SECRET: randomUUID() + randomUUID(), OIDC_ISSUER: ISS, APPS, LOG_LEVEL: 'warn', CREATED_BY: process.env.CREATED_BY, REPO_URL: process.env.REPO_URL ?? 'https://github.com/' }), new pg.Pool({ connectionString: DATABASE_URL })).listen({ host: '127.0.0.1', port: 18700 });
 console.log('Open http://localhost:18700      (stop: Ctrl+C, then dev/test-pg.sh stop)');

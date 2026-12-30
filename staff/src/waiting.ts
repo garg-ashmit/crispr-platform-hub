@@ -25,6 +25,8 @@ export function read(app: StaffApp, text: string): Item[] {
       if (typeof at !== 'string' || !/^\d{4}-\d\d-\d\dT[\d:.]+(Z|[+-]\d\d:\d\d)$/.test(at) || Number.isNaN(Date.parse(at))) throw new Error('bad time');
       oldest = new Date(at);
     }
+    const own = typeof i.kind === 'string' && app.own && Object.hasOwn(app.own, i.kind) ? app.own[i.kind] : undefined;
+    if (own) return { app: app.name, label: label.replace(/\s+/g, ' ').trim(), waiting, oldest, href: own };
     // A path inside the app, nothing else: the address in front of it is ours, from the settings.
     if (typeof path !== 'string' || path.length > 300 || !/^\/(?![/\\])[\w\-./~%?=&]*$/.test(path)) throw new Error('bad path');
     const href = new URL(path, app.url);

@@ -5,6 +5,7 @@ import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import pg from 'pg';
 import { buildApp } from '../src/app.js';
 import { loadConfig, type Config } from '../src/config.js';
+import { oneStub } from '../dev/one-stub.mjs';
 
 export const DB = process.env.TEST_DATABASE_URL;
 export const MFA = 'urn:crisper:mfa';
@@ -23,13 +24,14 @@ export async function issuer() {
   const keys = await generateKeyPair('ES256', { extractable: true }), other = await generateKeyPair('ES256');
   const jwk = { ...(await exportJWK(keys.publicKey)), kid: 'k', alg: 'ES256', use: 'sig' };
   const codes = new Map<string, { who: Person; q: URLSearchParams }>();
-  const o = { down: false, spoil: {} as { idAud?: string; accessAud?: string; accessSub?: string; accessIss?: string; accessSeconds?: number; badKey?: boolean; nonce?: string; authTime?: number; noAccess?: boolean }, url: '', sessions: [] as string[] };
+  const o = { down: false, api: oneStub(), spoil: {} as { idAud?: string; accessAud?: string; accessSub?: string; accessIss?: string; accessSeconds?: number; badKey?: boolean; nonce?: string; authTime?: number; noAccess?: boolean }, url: '', sessions: [] as string[] };
   const sign = (claims: Record<string, unknown>, aud: string, sub: string, seconds: number, iss = o.url) =>
     new SignJWT(claims).setProtectedHeader({ alg: 'ES256', kid: 'k' }).setIssuer(iss).setAudience(aud).setSubject(sub).setIssuedAt().setExpirationTime(Math.floor(Date.now() / 1000) + seconds).sign(o.spoil.badKey ? other.privateKey : keys.privateKey);
-  const token = (who: Person, seconds = 600) => sign({ roles: who.roles, email: 'secret@example.test', ...(who.acr ? { acr: who.acr } : {}) }, o.spoil.accessAud ?? 'urn:crisper:api', o.spoil.accessSub ?? who.sub, o.spoil.accessSeconds ?? seconds, o.spoil.accessIss);
+  const token = (who: Person, seconds = 600) => sign({ name: who.name, roles: who.roles, email: 'secret@example.test', ...(who.acr ? { acr: who.acr } : {}) }, o.spoil.accessAud ?? 'urn:crisper:api', o.spoil.accessSub ?? who.sub, o.spoil.accessSeconds ?? seconds, o.spoil.accessIss);
   const srv = await listen(async (q, r) => {
     if (o.down) { q.socket.destroy(); return; }
     const json = (v: unknown, s = 200) => { r.statusCode = s; r.setHeader('content-type', 'application/json'); r.end(JSON.stringify(v)); };
+    if (await o.api.handle(q, r, (t) => { try { return JSON.parse(Buffer.from(t.split('.')[1]!, 'base64url').toString()); } catch { return undefined; } })) return;
     if (q.url === '/.well-known/openid-configuration') return json({ issuer: o.url, authorization_endpoint: `${o.url}/oidc/auth`, token_endpoint: `${o.url}/oidc/token`, jwks_uri: `${o.url}/oidc/jwks`, end_session_endpoint: `${o.url}/oidc/session/end` });
     if (q.url === '/oidc/jwks') return json({ keys: [jwk] });
     if (q.url === '/oidc/token') {
