@@ -25,8 +25,8 @@ describe.skipIf(!DB)('pages with the staff API of Crispr One', () => {
   };
   const send = (b: Browser, url: string, f: Record<string, string>) => b.go(url, { method: 'POST', body: new URLSearchParams(f).toString() });
   const over = () => db.query('UPDATE sessions SET access_expires_at = now()');
-  const PAGES = ['/accounts', '/help', '/help/h1', '/help/h1/files/f1'], ADMIN_PAGES = ['/people', '/people?q=rao', '/tokens', '/tokens/check', '/tokens/jobs/x', '/clubs'];
-  const ADMIN_POSTS = ['/people/u1', '/tokens', '/tokens/apply', '/clubs/c1'];
+  const PAGES = ['/accounts', '/help', '/help/h1', '/help/h1/files/f1'], ADMIN_PAGES = ['/people', '/people?q=rao', '/tokens', '/tokens/check', '/tokens/jobs/x', '/clubs', '/apps'];
+  const ADMIN_POSTS = ['/people/u1', '/tokens', '/tokens/apply', '/clubs/c1', '/apps/techpulse'];
 
   describe('who may what', () => {
     it.each([['student', person(['student'])], ['teacher', person(['teacher'])], ['club', person(['club'])], ['moderator without a second factor', person(['moderator'], null)], ['admin without a second factor', person(['admin'], null)]])('%s: no page, Crispr One is not asked', async (_n, who) => {
@@ -37,7 +37,7 @@ describe.skipIf(!DB)('pages with the staff API of Crispr One', () => {
     });
     it('moderator: the admins\' pages are 404 like any unknown address, are not in the menu, and Crispr One is not even asked', async () => {
       const b = await signedIn(MOD()), home = (await b.go('/')).body, csrf = form(home, '/logout').csrf!; one.api.calls = [];
-      for (const x of ['/people', '/tokens', '/clubs']) expect(home).not.toContain(`href="${x}"`);
+      for (const x of ['/people', '/tokens', '/clubs', '/apps']) expect(home).not.toContain(`href="${x}"`);
       const unknown = (await b.go('/nothing')).body;
       for (const p of ADMIN_PAGES) { const r = await b.go(p); expect([p, r.statusCode, r.body]).toEqual([p, 404, unknown]); }
       for (const p of ADMIN_POSTS) expect((await send(b, p, { csrf, key: crypto.randomUUID(), on: 'true', q: 'rao', code: '123456', decision: 'yes' })).statusCode).toBe(404);
@@ -83,6 +83,7 @@ describe.skipIf(!DB)('pages with the staff API of Crispr One', () => {
     it('filter, reply, status', async () => {
       const b = await signedIn(MOD());
       await b.go('/help?status=working&type=bug&app=crisper-one'); expect(one.api.calls.at(-1)!.query).toBe('?status=working&type=bug&app=crisper-one');
+      const list = (await b.go('/help?app=staff-hub')).body; for (const x of ['crisper-one', 'content-portal', 'rental-service', 'campus-drop', 'techpulse', 'campus-git', 'other']) expect(list).toContain(`<option value="${x}">`); expect(list).toContain('<option value="staff-hub" selected>'); expect(list).toContain('Nothing here with this filter');
       await b.go('/help?status=evil&type=x&app=%2F'); expect(one.api.calls.at(-1)!.query).toBe('?status=open');
       const p = (await b.go('/help/h1')).body;
       expect((await send(b, '/help/h1/reply', { ...form(p, '/help/h1/reply'), text: 'We look at it.\r\nThank you' })).statusCode).toBe(303); expect(one.api.help[0].replies[0].text).toBe('We look at it.\nThank you');
@@ -102,7 +103,9 @@ describe.skipIf(!DB)('pages with the staff API of Crispr One', () => {
       f[0].name = 'a"\r\nSet-Cookie: x=1/../ü.png'; expect((await get('image/png')).headers['content-disposition']).toMatch(/^inline; filename\*=UTF-8''[\w%.-]+$/);
     });
     it('a file that is not checked yet cannot be opened and has no link', async () => {
-      const b = await signedIn(MOD()), p = (await b.go('/help/h1')).body; expect(p).toContain('Not checked for viruses yet'); expect(p).not.toContain('/files/f3'); expect((await b.go('/help/h1/files/f3')).statusCode).toBe(404);
+      const b = await signedIn(MOD()), p = (await b.go('/help/h1')).body; expect(p).toContain('Not checked for viruses yet'); expect(p).not.toContain('/files/f3');
+      const r = await b.go('/help/h1/files/f3'); expect(r.statusCode).toBe(409); expect(r.headers['content-type']).toContain('text/html'); expect(r.body).toContain('still being checked for viruses');
+      one.api.help[0].files[2].state = 'refused'; expect((await b.go('/help/h1/files/f3')).statusCode).toBe(404);
     });
   });
 
@@ -163,6 +166,29 @@ describe.skipIf(!DB)('pages with the staff API of Crispr One', () => {
     });
   });
 
+  describe('apps', () => {
+    it('On and Coming soon, without a code; no address: cannot be switched on', async () => {
+      const b = await signedIn(ADMIN()), p = (await b.go('/apps')).body; expect(p).toContain('This changes only the button on the home page. The app keeps running.');
+      expect((await send(b, '/apps/techpulse', { ...form(p, '/apps/techpulse'), state: 'on' })).headers.location).toBe('/apps'); expect(writes().at(-1)).toMatchObject({ path: '/v1/staff/apps/techpulse', body: { state: 'on' } }); expect(writes().at(-1)!.key).toBeTruthy();
+      expect((await b.go('/apps')).body).toContain('TechPulse is now: On.');
+      expect(/action="\/apps\/game-lobbies"[\s\S]*?<\/form>/.exec(p)![0]).toContain('value="on" disabled');
+      await send(b, '/apps/game-lobbies', { ...form(p, '/apps/game-lobbies'), state: 'on' }); expect((await b.go('/apps')).body).toContain('has no address in the settings'); expect(one.api.apps.find((a: { id: string }) => a.id === 'game-lobbies').state).toBe('soon');
+      const n = writes().length; expect((await send(b, '/apps/techpulse', { ...form(p, '/apps/techpulse'), state: 'off' })).statusCode).toBe(404); expect(writes()).toHaveLength(n);
+    });
+    it('a Crispr One that does not have it yet: says so', async () => { const b = await signedIn(ADMIN()); one.api.spoil = () => ({ status: 404, body: {} }); const r = await b.go('/apps'); expect(r.statusCode).toBe(502); expect(r.body).toContain('cannot switch apps yet'); });
+    it('a name is text, never HTML; nonsense is not shown', async () => { const b = await signedIn(ADMIN()); one.api.apps[0].name = '<img src=x>'; expect((await b.go('/apps')).body).not.toContain('<img src=x'); one.api.apps[0].state = 'off'; expect((await b.go('/apps')).statusCode).toBe(502); });
+  });
+
+  describe('why it was not done', () => {
+    const say = async (status: number, body: object) => { const b = await signedIn(ADMIN()), p = (await b.go('/people?q=rao')).body; one.api.spoil = (m) => (m === 'POST' ? { status, body } : undefined); const f = form(p, '/people/u1'), r = await send(b, '/people/u1', { ...f, code: '123456' }); return { text: /role="alert"><p>(.*?)<\/p>/.exec(r.body)![1]!, sameKey: form(r.body, '/people/u1').key === f.key }; };
+    it.each([[409, 'file_not_ready', 'still being checked for viruses'], [409, 'staff_account', 'moderator or an admin'], [422, 'no_people', 'Nobody belongs'], [429, 'rate_limited', 'Too many requests'], [400, 'idempotency_key_required', 'not complete'], [422, 'idempotency_conflict', 'sent before'], [404, 'not_found', 'not exist'], [409, 'club_no_earn', 'Clubs do not earn'], [409, 'no_address', 'no address']])('%i %s: plain words of our own', async (status, code, text) => { const r = await say(status, { code, detail: 'Internal words' }); expect(r.text).toContain(text); expect(r.text).not.toContain('Internal'); });
+    it('503 unavailable is a clear no, any other 5xx is not', async () => { const r = await say(503, { code: 'unavailable' }); expect(r.text).toContain('Nothing was changed'); expect(r.sameKey).toBe(false); const u = await say(503, {}); expect(u.text).toContain('we do not know'); expect(u.sameKey).toBe(true); });
+    it('what is wrong with a request, and a code we do not know: the words of Crispr One; without words, a sentence', async () => {
+      for (const code of ['invalid_request', 'brand_new', 'constructor']) expect((await say(422, { code, detail: 'The amount is too high.' })).text).toBe('The amount is too high.');
+      expect((await say(404, { code: 'brand_new', detail: 'Gone.' })).text).toBe('Gone.'); expect((await say(422, { code: 'invalid_request' })).text).toContain('Something in the form'); expect((await say(409, {})).text).toContain('gave no reason');
+    });
+  });
+
   describe('the token is over in the middle', () => {
     it('a page: through Crispr One and back to the same page', async () => {
       const who = MOD(), b = await signedIn(who); await over(); const r = await b.go('/help?status=done'); expect((await b.go(one.approve(r.headers.location as string, who))).headers.location).toBe('/help?status=done');
@@ -189,7 +215,7 @@ describe.skipIf(!DB)('pages with the staff API of Crispr One', () => {
   describe('Crispr One does not answer or answers nonsense', () => {
     it.each<[string, any]>([['500', { status: 500, body: {} }], ['no JSON', { status: 200, body: '<html>' }], ['no list', { status: 200, body: { items: {} } }], ['an item without an id', { status: 200, body: { items: [{ email: 'x' }], next_cursor: null } }], ['an id that is a path', { status: 200, body: { items: [{ id: '../x', email: 'x' }], next_cursor: null } }], ['closes', 'cut']])('%s: the page says so', async (_n, a) => {
       const b = await signedIn(ADMIN()); one.api.spoil = () => a;
-      for (const p of ['/accounts', '/help', '/help/h1', '/people?q=rao', '/clubs', '/tokens/jobs/x']) { const r = await b.go(p); expect([p, r.statusCode]).toEqual([p, 502]); expect(r.body).toContain('Crispr One does not answer'); expect(r.body).toContain('href="/help"'); }
+      for (const p of ['/accounts', '/help', '/help/h1', '/people?q=rao', '/clubs', '/apps', '/tokens/jobs/x']) { const r = await b.go(p); expect([p, r.statusCode]).toEqual([p, 502]); expect(r.body).toContain('Crispr One does not answer'); expect(r.body).toContain('href="/help"'); }
     });
     it('the first page still opens and says that Crispr One is not reachable', async () => { const b = await signedIn(MOD()); one.api.spoil = () => 'hang'; const t = Date.now(), r = await b.go('/'); expect(r.statusCode).toBe(200); expect(Date.now() - t).toBeLessThan(3000); expect(r.body).toContain('Crispr One is not reachable'); });
     it('its own words are shown as text', async () => { const b = await signedIn(ADMIN()), p = (await b.go('/people?q=rao')).body; one.api.spoil = (m) => (m === 'POST' ? { status: 409, body: { code: 'new_rule', detail: '<b>Not today</b>' } } : undefined); expect((await send(b, '/people/u1', { ...form(p, '/people/u1'), code: '123456' })).body).toContain('&#60;b&#62;Not today'); });

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Staff } from './auth.js';
 import type { Config } from './config.js';
-import { ACTIONS, STATES, TYPES, query, type Account, type Action, type ClubRequest, type Found, type Help, type HelpRow, type HelpStatus, type Job, type List, type Person, type Preview, type Target } from './one.js';
+import { ACTIONS, STATES, TYPES, query, type Account, type Action, type AppRow, type ClubRequest, type Found, type Help, type HelpRow, type HelpStatus, type Job, type List, type Person, type Preview, type Target } from './one.js';
 import { esc, frame } from './view.js';
 import { age } from './waiting.js';
 
@@ -146,6 +146,16 @@ ${yes ? `<p class="small">${books ? `${count(r.amount ?? 0, 'token')} are booked
 ${l.items.map((r) => `<section class="card" aria-label="${name(r.club)}"><div class="head tight"><div>${who(r.club)}</div><p class="small muted">${esc(ago(r.createdAt, now))}</p></div>
 <p class="big">${r.kind === 'tokens' ? count(r.amount ?? 0, 'token') : WISH[r.kind]}</p>${r.kind === 'tokens' ? '' : `<dl class="wish">${([['CPU', r.cpu, r.cpu === 1 ? 'core' : 'cores'], ['Memory', r.memoryGb, 'GB'], ['Disk', r.diskGb, 'GB']] as const).filter((w) => w[1] !== null).map(([k, v, u]) => `<div><dt>${k}</dt><dd>${n(v!)} ${u}</dd></div>`).join('')}</dl>`}
 <p class="said">${esc(r.why)}</p><div class="two">${form(r, true)}${form(r, false)}</div></section>`).join('') || empty('No club waits for an answer.')}${more('/clubs', {}, l.next)}`, s, '/clubs');
+}
+
+export const APP_STATE = { on: 'On', soon: 'Coming soon' } as const;
+export function appsPage(c: Config, s: Staff, l: AppRow[], m?: Note): string {
+  const choice = (a: AppRow) => (['on', 'soon'] as const).map((k) => (k === a.state ? `<span class="btn now" aria-current="true">${APP_STATE[k]}</span>`
+    : `<button class="btn ghost" name="state" value="${k}"${k === 'on' && !a.hasAddress ? ' disabled' : ''}>${APP_STATE[k]}</button>`)).join('');
+  return frame(c, 'Apps', `<h1>Apps</h1><p class="muted lead">This changes only the button on the home page. The app keeps running.</p>${note(m)}
+${l.length ? `<div class="card list">${l.map((a) => `
+<section class="row" aria-label="${esc(a.name)}"><div class="grow"><p class="strong">${esc(a.name)}</p>${a.hasAddress ? '' : '<p class="small muted">No address in the settings yet, so it cannot be switched on.</p>'}</div>
+<form class="choice" method="post" action="/apps/${a.id}">${hidden(s, { name: a.name })}${choice(a)}</form></section>`).join('')}</div>` : empty('Crispr One names no apps.')}`, s, '/apps');
 }
 
 export function troublePage(c: Config, s: Staff, at: string, text: string): string {

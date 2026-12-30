@@ -2,8 +2,8 @@ import { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Auth, Staff } from './auth.js';
 import type { Config } from './config.js';
-import { ACTIONS, CATEGORIES, One, OneError, STATES, TYPES, isId, query, type Action, type HelpStatus, type Target } from './one.js';
-import { CATEGORY, SAFE, accountsPage, carry, clubsPage, helpOnePage, helpPage, jobPage, peoplePage, previewPage, tokensPage, troublePage, type Carried, type Fields, type Note } from './pages.js';
+import { ACTIONS, APP_STATES, CATEGORIES, One, OneError, STATES, TYPES, isId, query, type Action, type HelpStatus, type Target } from './one.js';
+import { APP_STATE, CATEGORY, SAFE, accountsPage, appsPage, carry, clubsPage, helpOnePage, helpPage, jobPage, peoplePage, previewPage, tokensPage, troublePage, type Carried, type Fields, type Note } from './pages.js';
 
 /** The pages that work with the staff API of Crispr One. Every call is made with the token of the person who clicked; Crispr One decides again about each one. */
 export interface Tools {
@@ -26,9 +26,14 @@ const TEXT: Record<string, string> = {
   code_wrong: 'The code was wrong. Nothing was changed.', code_used: 'This code was used already. Wait for the next one in your authenticator app.', code_locked: 'Too many wrong codes. Wait 15 minutes, then try again.',
   last_admin: 'The last admin cannot be changed.', own_account: 'Nobody changes the own role.', preview_expired: 'This check is older than 10 minutes. Please begin again.',
   already_decided: 'Somebody else has decided this already.', not_found_person: 'Nobody with this roll number or e-mail has signed in to Crispr One yet.',
+  file_not_ready: 'The file is still being checked for viruses. Try again in a few minutes.', staff_account: 'This is a moderator or an admin. Their account type cannot be changed here.',
+  no_people: 'Nobody belongs to this group. Nothing was changed.', rate_limited: 'Too many requests. Wait a minute, then try again.', not_found: 'This does not exist any more.',
+  unavailable: 'Crispr One cannot check authenticator codes at the moment. Nothing was changed.', club_no_earn: 'Clubs do not earn tokens. They get them only through a club request.',
+  idempotency_key_required: 'The form was not complete. Please open the page again and send it once more.', idempotency_conflict: 'This form was sent before with other content. Please open the page again and check what was done.',
+  no_address: 'This app has no address in the settings of Crispr One yet, so it cannot be switched on.',
 };
-/** Why it was not done, for the person. */
-const why = (e: OneError): string => TEXT[e.code] ?? (e.unknown ? UNSURE : e.status === 403 ? 'Crispr One refused this: you do not have the right.' : e.status === 404 ? 'Crispr One does not know this any more.' : e.status === 429 ? 'Too many tries. Wait a few minutes.' : e.detail || 'Crispr One refused this. Nothing was changed.');
+/** Why it was not done, for the person: our own words for the codes we know, otherwise the words of Crispr One (they say what was wrong with a request). */
+const why = (e: OneError): string => (Object.hasOwn(TEXT, e.code) ? TEXT[e.code]! : e.unknown ? UNSURE : e.detail || (e.code === 'invalid_request' ? 'Something in the form is not right. Please check it.' : e.status === 403 ? 'You do not have the right to do this.' : e.status === 404 ? TEXT.not_found! : e.status === 429 ? TEXT.rate_limited! : 'It was not done, and Crispr One gave no reason.'));
 const refused = (e: unknown): OneError => { if (e instanceof OneError && e.status !== 401) return e; throw e; };
 /** The same key again only when nobody knows how it ended; after a clear "no" it is a new try. */
 const again = (e: OneError, key: string) => (e.unknown ? { key } : {});
@@ -82,7 +87,7 @@ export function staffPages(app: FastifyInstance, t: Tools): void {
     if (e.status === 401) { await auth.drop(sid); return t.ended(reply); }
     if (e.status === 403 && req.method === 'GET') { await auth.drop(sid); return t.notFound(reply.header('set-cookie', t.cookie(t.noteCookie, '', 0))); }
     if (e.status === 404) return t.notFound(reply);
-    return html(reply, 502, troublePage(c, staff, at, e.unknown ? (req.method === 'POST' ? UNSURE : 'Crispr One does not answer. Please try again in a moment.') : why(e)));
+    return html(reply, e.unknown ? 502 : e.status, troublePage(c, staff, at, e.unknown ? (req.method === 'POST' ? UNSURE : 'Crispr One does not answer. Please try again in a moment.') : why(e)));
   };
 
   const page = (path: string, admin: boolean, at: string, f: (x: Ctx) => Promise<unknown>, o: { file?: boolean } = {}) => app.get(path, async (req, reply) => {
@@ -146,7 +151,7 @@ export function staffPages(app: FastifyInstance, t: Tools): void {
     const file = (x.req.params as Fields).file!; if (!isId(file)) return t.notFound(x.reply);
     const range = x.req.headers.range, stop = new AbortController(); x.reply.raw.on('close', () => stop.abort());
     const res = await x.one.file(x.id, file, range && /^bytes=\d*-\d*$/.test(range) ? range : undefined, stop.signal);
-    if ((res.status !== 200 && res.status !== 206) || !res.body) { await res.body?.cancel(); throw new OneError(res.status < 400 ? 0 : res.status, 'file'); }
+    if ((res.status !== 200 && res.status !== 206) || !res.body) throw await x.one.refusal(res);
     // What was sent by a student is never a page of ours: only known pictures and videos are shown, everything else is saved, and nothing in it can run.
     const type = (res.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase(), show = Object.hasOwn(SAFE, type) && x.q.download === undefined;
     const sent = /filename\*=UTF-8''([^;\s]+)/i.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? /filename="([^"]+)"/i.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? 'file';
@@ -210,5 +215,16 @@ export function staffPages(app: FastifyInstance, t: Tools): void {
     if (books && !/^\d{6}$/.test(code(x.f))) return show(NO_CODE);
     try { await x.one.decideClub(x.id, decision, text, books ? code(x.f) : undefined, x.key); } catch (e) { const r = refused(e); return show({ text: why(r), bad: true }, again(r, x.key)); }
     return x.say({ text: decision === 'no' ? `${who} was told no.` : books ? `Yes to ${who}. The tokens are booked.` : `Yes to ${who}. Now set it up by hand.` }, '/clubs');
+  });
+
+  // Admins: the buttons on the home page of Crispr One
+  page('/apps', true, '/apps', async (x) => {
+    try { return html(x.reply, 200, appsPage(c, x.staff, await x.one.apps(), renewed(x))); }
+    catch (e) { if (e instanceof OneError && e.status === 404) return html(x.reply, 502, troublePage(c, x.staff, '/apps', 'This version of Crispr One cannot switch apps yet.')); throw e; }
+  });
+  change('/apps/:id', true, 'app button', () => '/apps', async (x) => {
+    const state = pick(APP_STATES, x.f.state); if (!state) return t.notFound(x.reply);
+    try { await x.one.setApp(x.id, state, x.key); } catch (e) { return x.say({ text: why(refused(e)), bad: true }, '/apps'); }
+    return x.say({ text: `${x.f.name?.slice(0, 100) || 'The app'} is now: ${APP_STATE[state]}.` }, '/apps');
   });
 }

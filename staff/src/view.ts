@@ -5,7 +5,7 @@ import { age, order, type Answer } from './waiting.js';
 /** Everything that is not our own text goes through this. */
 export const esc = (v: unknown): string => String(v).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-const PAGES: [href: string, name: string, adminsOnly: boolean][] = [['/', 'Waiting', false], ['/accounts', 'Accounts', false], ['/help', 'Help', false], ['/people', 'People', true], ['/tokens', 'Tokens', true], ['/clubs', 'Clubs', true]];
+const PAGES: [href: string, name: string, adminsOnly: boolean][] = [['/', 'Waiting', false], ['/accounts', 'Accounts', false], ['/help', 'Help', false], ['/people', 'People', true], ['/tokens', 'Tokens', true], ['/clubs', 'Clubs', true], ['/apps', 'Apps', true]];
 
 export function frame(c: Config, title: string, main: string, staff?: Staff, at = ''): string {
   const initials = staff?.name.split(/\s+/).filter(Boolean).map((w) => [...w][0]!).slice(0, 2).join('').toUpperCase();

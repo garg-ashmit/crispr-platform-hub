@@ -1,6 +1,6 @@
 RUNBOOK: THE STAFF APP            commands: in staff/deploy, on the machine of the app, as the normal user
 =====================================================================================================================================
-WHAT IT IS   For moderators and admins: how much waits in each app, oldest first, and a button to the app's own page. Accounts and help requests, and for admins people, tokens and club requests: these belong to
+WHAT IT IS   For moderators and admins: how much waits in each app, oldest first, and a button to the app's own page. Accounts and help requests, and for admins people, tokens, club requests and apps (On or Coming soon on the home page): these belong to
              Crispr One, which decides about every call; here are only the pages. Project staff-hub: the app and a small PostgreSQL. Port 18700.
 WHO GETS IN  Four locks: your reverse proxy (let only a VPN or the staff's network reach this app), sign-in with Crispr One, role moderator or admin, second factor. Everybody else sees 404.
 IF IT IS DOWN   nothing else is: the moderation pages of the apps work without it.

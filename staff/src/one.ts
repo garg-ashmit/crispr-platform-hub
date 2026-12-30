@@ -19,12 +19,16 @@ export type Target =
 export interface Preview { id: string; people: number; total: number; sample: { realName: string; rollNo: string | null }[]; expiresAt: Date }
 export interface Job { id: string; state: 'waiting' | 'running' | 'done' | 'failed'; done: number; people: number; tokens: number; skipped: number }
 export interface ClubRequest { id: string; kind: 'tokens' | 'machine' | 'hosting'; club: Person; amount: number | null; cpu: number | null; memoryGb: number | null; diskGb: number | null; why: string; createdAt: Date }
+export type AppState = 'on' | 'soon';
+/** The button of an app on the home page of Crispr One. */
+export interface AppRow { id: string; name: string; state: AppState; hasAddress: boolean }
 export interface List<T> { items: T[]; next: string | null }
 
 /** status 0: no usable answer. After a change that means: nobody knows whether it was done. */
 export class OneError extends Error {
   constructor(readonly status: number, readonly code: string, readonly detail = '') { super(`${status || 'no answer'} ${code}`); }
-  get unknown() { return this.status === 0 || this.status >= 500; }
+  /** "unavailable" is a clear no of Crispr One itself, although it comes with 503. */
+  get unknown() { return this.status === 0 || (this.status >= 500 && this.code !== 'unavailable'); }
 }
 
 type Raw = Record<string, unknown>;
@@ -40,12 +44,17 @@ const many = <T>(v: unknown, w: string, max: number, f: (x: Raw) => T): T[] => (
 const maybe = <T>(v: unknown, f: (x: unknown) => T): T | null => (v === null || v === undefined ? null : f(v));
 
 export const isId = (v: string) => /^[\w-]{1,64}$/.test(v);
-export const TYPES = ['bug', 'feature', 'feedback'] as const, STATES = ['open', 'working', 'done'] as const, CATEGORIES = ['student', 'teacher', 'club'] as const, ACTIONS = ['give', 'take', 'freeze', 'unfreeze'] as const;
+export const TYPES = ['bug', 'feature', 'feedback'] as const, STATES = ['open', 'working', 'done'] as const, CATEGORIES = ['student', 'teacher', 'club'] as const, ACTIONS = ['give', 'take', 'freeze', 'unfreeze'] as const, APP_STATES = ['on', 'soon'] as const;
 
 const person = (x: Raw): Person => ({ id: id(x.id), rollNo: maybe(x.roll_no, (v) => str(v, 'roll_no', 40)), realName: str(x.real_name ?? '', 'real_name'), displayName: str(x.display_name ?? '', 'display_name'), email: str(x.email, 'email') });
 const helpHead = (x: Raw) => ({ id: id(x.id), type: oneOf(x.type, TYPES, 'type'), app: str(x.app_name ?? x.app, 'app', 60), status: oneOf(x.status, STATES, 'status'), adminsOnly: flag(x.admins_only, 'admins_only'), createdAt: time(x.created_at, 'created_at'), from: person(obj(x.from, 'from')) });
 
 const MAX_BYTES = 512 * 1024;
+const problem = (status: number, text: string): OneError => {
+  let v: unknown; try { v = JSON.parse(text); } catch { /* no reason given */ }
+  const p = (v && typeof v === 'object' ? v : {}) as Raw;
+  return new OneError(status, typeof p.code === 'string' && /^[a-z_]{1,40}$/.test(p.code) ? p.code : 'refused', typeof p.detail === 'string' ? p.detail.slice(0, 300) : '');
+};
 
 export class One {
   constructor(private base: string, private token: string, private requestId: string) {}
@@ -66,11 +75,8 @@ export class One {
       const err = e as Error & { cause?: { code?: string } };
       throw new OneError(0, err.name === 'TimeoutError' ? 'timeout' : (err.cause?.code ?? err.message).slice(0, 80));
     }
+    if (status < 200 || status > 299) throw problem(status, text);
     let v: unknown; try { v = text ? JSON.parse(text) : {}; } catch { v = undefined; }
-    if (status < 200 || status > 299) {
-      const p = (v && typeof v === 'object' ? v : {}) as Raw;
-      throw new OneError(status, typeof p.code === 'string' && /^[a-z_]{1,40}$/.test(p.code) ? p.code : 'refused', typeof p.detail === 'string' ? p.detail.slice(0, 300) : '');
-    }
     return obj(v, 'not JSON');
   }
   private async list<T>(path: string, f: (x: Raw) => T): Promise<List<T> & { raw: Raw }> {
@@ -104,6 +110,14 @@ export class One {
     } catch { throw new OneError(0, 'file'); } finally { clearTimeout(t); }
   }
 
+  /** Why there is no file. Only the beginning of the answer is read. */
+  async refusal(res: Response): Promise<OneError> {
+    if (res.status < 400) { await res.body?.cancel(); return new OneError(0, 'file'); }
+    let n = 0; const parts: Uint8Array[] = [];
+    try { for await (const p of res.body ?? []) { parts.push(p); if ((n += p.length) > 8192) break; } } catch { /* the status is enough */ }
+    return problem(res.status, Buffer.concat(parts).toString('utf8'));
+  }
+
   async people(q: string): Promise<Found[]> {
     return (await this.list(`people${query({ q })}`, (x) => ({ ...person(x), role: oneOf(x.role, ['student', 'teacher', 'club', 'moderator', 'admin'] as const, 'role'), secondFactor: flag(x.second_factor, 'second_factor') }))).items;
   }
@@ -123,6 +137,8 @@ export class One {
     const n = (v: unknown) => maybe(v, (y) => num(y, 'wish'));
     return this.list(`clubs/requests${query({ cursor })}`, (x) => ({ id: id(x.id), kind: oneOf(x.kind, ['tokens', 'machine', 'hosting'] as const, 'kind'), club: person(obj(x.club, 'club')), amount: n(x.amount), cpu: n(x.cpu), memoryGb: n(x.memory_gb), diskGb: n(x.disk_gb), why: str(x.why, 'why', 5000), createdAt: time(x.created_at, 'created_at') }));
   }
+  async apps(): Promise<AppRow[]> { return (await this.list('apps', (x) => ({ id: id(x.id), name: str(x.name, 'app name', 60), state: oneOf(x.state, APP_STATES, 'state'), hasAddress: flag(x.has_address, 'has_address') }))).items; }
+  async setApp(which: string, state: AppState, key: string) { await this.call('POST', `apps/${which}`, { body: { state }, key }); }
   async decideClub(which: string, decision: 'yes' | 'no', text: string, code: string | undefined, key: string) { await this.call('POST', `clubs/requests/${which}/decision`, { body: { decision, text, ...(code ? { code } : {}) }, key }); }
 }
 
