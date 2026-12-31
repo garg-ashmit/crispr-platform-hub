@@ -12,10 +12,10 @@ describe.skipIf(!DB)('the pages of the Library and Rentals', () => {
   const read = (t: string) => { try { return JSON.parse(Buffer.from(t.split('.')[1]!, 'base64url').toString()); } catch { return undefined; } };
   beforeAll(async () => {
     one = await issuer(); db = pool(); stop = []; urls = [];
-    for (const id of ['content-portal', 'rental-service']) { const s = createServer((q, r) => void apps.handler(id, read)(q, r)); await new Promise<void>((ok) => s.listen(0, '127.0.0.1', ok)); stop.push(() => s.close()); urls.push(`http://127.0.0.1:${(s.address() as AddressInfo).port}`); }
+    for (const id of ['content-portal', 'rental-service', 'authbahn']) { const s = createServer((q, r) => void apps.handler(id, read)(q, r)); await new Promise<void>((ok) => s.listen(0, '127.0.0.1', ok)); stop.push(() => s.close()); urls.push(`http://127.0.0.1:${(s.address() as AddressInfo).port}`); }
   });
   afterAll(async () => { one.close(); stop.forEach((f) => f()); await db.end(); });
-  const start = (list = true) => buildApp(settings({ OIDC_ISSUER: one.url, PUBLIC_URL: 'http://localhost:18700', APPS: JSON.stringify(list ? [{ id: 'content-portal', name: 'Library', url: 'https://library.example', api: urls[0] }, { id: 'rental-service', name: 'Rentals', url: 'https://rent.example', api: urls[1] }] : []) }), db, { log: false });
+  const start = (list = true) => buildApp(settings({ OIDC_ISSUER: one.url, PUBLIC_URL: 'http://localhost:18700', APPS: JSON.stringify(list ? [{ id: 'content-portal', name: 'Library', url: 'https://library.example', api: urls[0] }, { id: 'rental-service', name: 'Rentals', url: 'https://rent.example', api: urls[1] }, { id: 'authbahn', name: 'AuthBahn', url: 'https://bahn.example', api: urls[2] }] : []) }), db, { log: false });
   beforeEach(async () => { await db.query('TRUNCATE sessions'); one.spoil = {}; one.down = false; one.api = oneStub(); apps = appsStub(); app = start(); });
   afterEach(async () => { await app.close(); });
   const ADMIN = () => person(['admin']), MOD = () => person(['moderator']);
@@ -107,6 +107,16 @@ describe.skipIf(!DB)('the pages of the Library and Rentals', () => {
     }
     for (const [spoil, text] of [[{ status: 500 }, 'cannot show its review pages'], [{ status: 403 }, 'did not accept your sign-in'], [{ status: 200, text: '<h1>old</h1>' }, 'cannot show its review pages'], [{ status: 302, headers: { location: 'https://evil.example/' } }, 'There is nothing here']] as const) { apps.spoil = () => spoil as never; expect((await b.go('/moderate')).body).toContain(text); apps.spoil = undefined; }
     await app.close(); app = start(false); const c = await signedIn(MOD()); for (const p of ['/moderate', '/library/courses']) expect((await c.go(p)).body).toContain('is not connected to the portal yet');
+  });
+  it('AuthBahn: moderators decide sites, admins also lists, time and members', async () => {
+    const m = await signedIn(MOD()); let h = (await m.go('/authbahn')).body;
+    expect(h).toContain('leetcode.com'); expect(h).toContain('Needed for placement practice'); expect(h).not.toContain('Members online'); expect((await m.go('/')).body).toContain('Blocked sites reported');
+    expect((await m.go('/authbahn?at=members')).statusCode).toBe(404); expect((await m.go('/authbahn?at=lists')).body).not.toContain('Unblock');
+    const send = (b: typeof m, page: string, f: Record<string, string>) => { const form = Object.fromEntries([...page.matchAll(/name="(csrf|key)" value="([^"]+)"/g)].map((x) => [x[1]!, x[2]!])); return b.go('/authbahn', { method: 'POST', body: new URLSearchParams({ ...form, ...f }).toString() }); };
+    await send(m, h, { what: 'add', target: 'leetcode.com' }); expect(apps.bahn.fast.map((x: { domain: string }) => x.domain)).toContain('leetcode.com');
+    h = (await m.go('/authbahn')).body; expect((await send(m, h, { what: 'block', target: 'kaggle.com' })).statusCode).toBe(404); expect(apps.bahn.blocked).toHaveLength(1);
+    const a = await signedIn(ADMIN()); h = (await a.go('/authbahn?at=lists')).body; await send(a, h, { what: 'block', target: 'kaggle.com', at: 'lists' }); expect(apps.bahn.blocked[0].domain).toBe('kaggle.com');
+    h = (await a.go('/authbahn?at=members')).body; expect(h).toContain('Project submission tonight'); await send(a, h, { what: 'end', target: '4', at: 'members' }); expect(apps.bahn.people).toHaveLength(0);
   });
   it('texts of students are only text, and an address leads only to where it says', async () => {
     const b = await signedIn(ADMIN()), X = '"><script>alert(1)</script>'; Object.assign(apps.listings[0], { title: X, description: X, maker: X, source_url: 'javascript:alert(1)', path: '//evil.example/x' }); apps.courses[0].title = X; apps.rentals[0].label = X; apps.reports[0].detail = X; apps.files[0].title = X; apps.proposed[0].name = X;

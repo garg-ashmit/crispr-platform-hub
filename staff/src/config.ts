@@ -57,7 +57,7 @@ function whole(env: NodeJS.ProcessEnv, k: string, d: number, min: number, max: n
 
 /** APPS='[{"id":"content-portal","name":"Content Portal","url":"https://library.example","api":"http://10.0.0.1:18100"}, {..., "admins_only":true}]' */
 /** What of other apps is decided on pages of this one. */
-const OWN: Record<string, Record<string, string>> = { 'content-portal': { uploads: '/moderate', links: '/moderate' }, 'rental-service': { listings: '/rentals', problems: '/rentals/running?problems=1' } };
+const OWN: Record<string, Record<string, string>> = { 'content-portal': { uploads: '/moderate', links: '/moderate' }, 'rental-service': { listings: '/rentals', problems: '/rentals/running?problems=1' }, authbahn: { sites: '/authbahn' } };
 
 export function parseApps(raw: string | undefined): StaffApp[] {
   if (!raw) return [];

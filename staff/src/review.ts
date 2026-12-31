@@ -12,7 +12,7 @@ import { esc, framePieces } from './view.js';
  * moderator and checks every step again. These are the only pages of the portal with scripts, all from our own Library.
  */
 const CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; font-src 'self'; form-action 'self' ISSUER; base-uri 'none'; frame-ancestors 'none'";
-const PAGE = /^\/moderate(\/(c\/[A-Za-z0-9%-]{1,20}|view|strip|link|queue|[0-9a-f-]{36}\/(panel|thumb|file|approve|reject|effort|undo|details|cuts|footer|state)))?$/;
+const PAGE = /^\/moderate(\/(c\/[A-Za-z0-9%-]{1,20}|view|strip|link|queue|[0-9a-f-]{36}\/(panel|thumb|file|approve|reject|effort|back|undo|details|cuts|footer|state)))?$/;
 const ASSET = /^(?:pdfjs\/)?[A-Za-z0-9][\w.-]{0,60}$/, MAX_HTML = 4 * 1024 * 1024;
 const KEEP = ['content-type', 'content-length', 'content-range', 'accept-ranges', 'content-disposition', 'content-encoding', 'cache-control', 'etag', 'last-modified', 'vary'];
 

@@ -37,6 +37,21 @@ export function appsStub() {
     if (path === `${L}/changes`) return ok({ items: s.changes });
     return no(404, 'not_found', 'Not found');
   }
+  const sec = (m) => Math.floor(Date.now() / 1000) - m * 60;
+  s.bahn = { online: 2, waiting: [{ domain: 'leetcode.com', people: 9, reporters: 4, visitors: 7, refused: 0, reasons: ['Needed for placement practice', 'Very slow in the hostel'] }, { domain: 'game-mods.example', people: 2, reporters: 1, visitors: 1, refused: 2, reasons: [] }],
+    decided: [{ domain: 'kaggle.com', by: 'staff:mod@example.test', what: 'added', at: sec(90) }], fast: [{ domain: 'kaggle.com', note: 'approved from reports' }, { domain: 'github.com', note: '' }], blocked: [{ domain: 'bad.example', note: 'refused 3 times by moderators' }],
+    people: [{ id: 4, name: 'Asha Verma', email: 'asha@example.test', role: 'student', kind: 'laptop', device: 'ThinkPad', since: sec(50), until: sec(-190) }], times: [{ id: 2, name: 'Ravi Iyer', email: 'ravi@example.test', hours: 3, reason: 'Project submission tonight', at: sec(12) }] };
+  function bahn(method, path, q, b, who) {
+    if (path === '/v1/moderation/summary') return ok({ app: 'authbahn', items: [{ label: 'Blocked sites reported', kind: 'sites', waiting: s.bahn.waiting.length, oldest_at: new Date(Date.now() - 36e5).toISOString(), path: '/portal/review' }] });
+    if (path !== '/v1/moderation/authbahn') return no(404, 'not_found', 'Not found');
+    const admin = who.roles.includes('admin'), B = s.bahn; if (method === 'GET') return ok(admin ? B : { ...B, people: [], times: [] });
+    if (!['add', 'refuse'].includes(b.do) && !admin) return no(403, 'forbidden', 'Admins only');
+    if (['add', 'refuse', 'block'].includes(b.do) && !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(b.target)) return no(422, 'bad_domain', 'This is not the name of a website.');
+    const drop = (k, f) => { B[k] = B[k].filter((x) => String(x[f]) !== b.target); };
+    if (b.do === 'add' || b.do === 'refuse') { drop('waiting', 'domain'); B.decided.unshift({ domain: b.target, by: 'staff:you', what: b.do === 'add' ? 'added' : 'refused', at: sec(0) }); if (b.do === 'add') B.fast.unshift({ domain: b.target, note: 'approved from reports' }); }
+    if (b.do === 'block') { drop('fast', 'domain'); B.blocked.unshift({ domain: b.target, note: b.note }); } if (b.do === 'unfast') drop('fast', 'domain'); if (b.do === 'unblock') drop('blocked', 'domain'); if (b.do === 'end') drop('people', 'id'); if (b.do.startsWith('time')) drop('times', 'id');
+    return ok({ ok: true });
+  }
   function rentals(method, path, q, b, who) {
     const admin = who.roles.includes('admin'), m = (re) => re.exec(path)?.slice(1);
     if (path === '/v1/moderation/summary') return ok({ app: 'rental-service', items: [...(admin ? [{ kind: 'problems', label: 'Rentals with a problem', waiting: 1, oldest_at: ago(90), path: '/admin?problems=1' }] : []), { kind: 'listings', label: 'Listings waiting', waiting: 0, oldest_at: null, path: '/hosting' }] });
@@ -72,7 +87,7 @@ export function appsStub() {
     }
     const u = new URL(req.url, 'http://x'), who = read((req.headers.authorization ?? '').replace(/^Bearer /, '')), body = raw ? JSON.parse(raw) : {};
     s.calls.push({ app: id, method: req.method, path: u.pathname, query: u.search, body, sub: who?.sub });
-    const r = s.spoil?.(req.method, u.pathname) ?? (!who ? no(401, 'unauthorized', 'No token') : !who.roles?.some((x) => x === 'admin' || x === 'moderator') || who.acr !== 'urn:crisper:mfa' ? no(403, 'forbidden', 'Moderators only') : (id === 'content-portal' ? library : rentals)(req.method, u.pathname, u.searchParams, body, who));
+    const r = s.spoil?.(req.method, u.pathname) ?? (!who ? no(401, 'unauthorized', 'No token') : !who.roles?.some((x) => x === 'admin' || x === 'moderator') || who.acr !== 'urn:crisper:mfa' ? no(403, 'forbidden', 'Moderators only') : (id === 'authbahn' ? bahn : id === 'content-portal' ? library : rentals)(req.method, u.pathname, u.searchParams, body, who));
     res.writeHead(r.status, { 'content-type': 'application/json' }); res.end(JSON.stringify(r.body));
   };
   return s;

@@ -45,7 +45,7 @@ const APPS = JSON.stringify([
   { id: 'content-portal', name: 'Library', url: process.env.DEMO_LIBRARY_URL ?? 'http://localhost:18100', api: process.env.DEMO_LIBRARY ?? await real('content-portal') },
   { id: 'rental-service', name: 'Rentals', url: 'http://localhost:18400', api: await real('rental-service') },
   { id: 'game-lobbies', name: 'Game Lobbies', url: 'http://localhost:18500', api: await app('game-lobbies', [['Player reports', 2, 1500]]) },
-  { id: 'authbahn', name: 'AuthBahn', url: 'http://localhost:18990', api: await app('authbahn') }]);
+  { id: 'authbahn', name: 'AuthBahn', url: 'http://localhost:18990', api: await real('authbahn') }]);
 const DATABASE_URL = process.env.DATABASE_URL ?? 'postgres://staff_app:test@127.0.0.1:55462/staff';
 // The app itself refuses a stand-in login anywhere but on localhost; only this demo sets another address afterwards.
 const staff = buildApp({ ...loadConfig({ DATABASE_URL, SESSION_SECRET: process.env.SESSION_SECRET ?? randomUUID() + randomUUID(), OIDC_ISSUER: ISS, APPS, LOG_LEVEL: 'warn', CREATED_BY: process.env.CREATED_BY, REPO_URL: process.env.REPO_URL ?? 'https://github.com/' }), publicUrl: APP }, new pg.Pool({ connectionString: DATABASE_URL }));

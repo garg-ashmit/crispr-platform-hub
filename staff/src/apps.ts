@@ -69,3 +69,19 @@ export class RentalSide extends Side {
   async switches(): Promise<Switch[]> { return many((await this.call('GET', 'admin/controls')).items, 'items', 20, (c) => ({ scope: str(c.scope, 'scope', 40), name: str(c.name, 'name'), paused: flag(c.paused, 'paused'), reason: text(c.reason, 'reason'), since: maybe(c.since, (v) => time(v, 'since')), allowed: num(c.allowed, 'allowed') })); }
   async turn(scope: string, what: 'open' | 'pause' | 'stop', reason: string) { await this.call('POST', 'admin/controls', { scope, do: what, reason }); }
 }
+
+export interface Tunnel { waiting: { domain: string; people: number; reporters: number; visitors: number; refused: number; reasons: string[] }[]; decided: { domain: string; by: string; what: string; at: Date }[];
+  fast: { domain: string; note: string }[]; blocked: { domain: string; note: string }[]; online: number;
+  people: { id: number; name: string; email: string; role: string; device: string; since: Date; until: Date }[]; times: { id: number; name: string; email: string; hours: number; reason: string; at: Date }[] }
+const second = (v: unknown, w: string) => new Date(num(v, w) * 1000);
+export class AuthbahnSide extends Side {
+  async all(): Promise<Tunnel> {
+    const x = await this.call('GET', 'moderation/authbahn'), site = (r: Raw) => ({ domain: str(r.domain, 'domain', 260), note: text(r.note, 'note', 300) });
+    return { online: num(x.online, 'online'), fast: many(x.fast, 'fast', 2000, site), blocked: many(x.blocked, 'blocked', 1000, site),
+      waiting: many(x.waiting, 'waiting', 100, (r) => ({ domain: str(r.domain, 'domain', 260), people: num(r.people, 'people'), reporters: num(r.reporters, 'reporters'), visitors: num(r.visitors, 'visitors'), refused: num(r.refused, 'refused'), reasons: (Array.isArray(r.reasons) ? r.reasons : []).slice(0, 3).map((v) => str(v, 'reason', 400)) })),
+      decided: many(x.decided, 'decided', 60, (r) => ({ domain: str(r.domain, 'domain', 260), by: text(r.by, 'by', 300), what: str(r.what, 'what', 40), at: second(r.at, 'at') })),
+      people: many(x.people, 'people', 500, (r) => ({ id: num(r.id, 'id'), name: text(r.name, 'name'), email: text(r.email, 'email', 300), role: str(r.role, 'role', 20), device: `${text(r.kind, 'kind', 20)} ${text(r.device, 'device', 200)}`.trim(), since: second(r.since, 'since'), until: second(r.until, 'until') })),
+      times: many(x.times, 'times', 200, (r) => ({ id: num(r.id, 'id'), name: text(r.name, 'name'), email: text(r.email, 'email', 300), hours: num(r.hours, 'hours'), reason: text(r.reason, 'reason'), at: second(r.at, 'at') })) };
+  }
+  async act(act: string, target: string, note: string) { await this.call('POST', 'moderation/authbahn', { do: act, target, note }); }
+}

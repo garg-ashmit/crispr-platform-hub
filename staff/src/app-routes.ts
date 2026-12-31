@@ -1,6 +1,6 @@
 import type { FastifyReply } from 'fastify';
-import { changesPage, coursePage, coursesPage, filesPage, listingsPage, plansPage, reportsPage, runningPage, switchesPage, type Extra } from './app-pages.js';
-import { LibrarySide, RentalSide } from './apps.js';
+import { BAHN, authbahnPage, changesPage, coursePage, coursesPage, filesPage, listingsPage, plansPage, reportsPage, runningPage, switchesPage, type Extra } from './app-pages.js';
+import { AuthbahnSide, LibrarySide, RentalSide } from './apps.js';
 import type { Config, StaffApp } from './config.js';
 import { OneError, isId, query } from './one.js';
 import { troublePage, type Fields, type Note } from './pages.js';
@@ -98,5 +98,15 @@ export function appPages(k: Kit): void {
   change('/rentals/switches/:id', true, 'switch', () => '/rentals/switches', rent(async (x: Post, r) => {
     const what = x.f.what; if (what !== 'open' && what !== 'pause' && what !== 'stop') return k.notFound(x.reply);
     return done(x, '/rentals/switches', () => r.turn(x.id === 'all' ? '*' : x.id, what, (x.f.reason ?? '').trim()), { open: 'It is open again.', pause: 'It is paused.', stop: 'It is paused, and everything that runs there is being stopped.' }[what]);
+  }));
+
+  // ------------------------------------------------------------------------------------------------------------ AuthBahn
+  const bahn = <X extends Ctx>(f: (x: X, b: AuthbahnSide) => Promise<unknown>) => with_<AuthbahnSide, X>('authbahn', 'AuthBahn', (a, x) => new AuthbahnSide(a, x.staff.accessToken, x.req.id), f);
+  const bahnAt = (f: Fields) => `/authbahn${query({ at: f.at && BAHN[f.at] ? f.at : undefined, q: f.q?.slice(0, 80) })}`;
+  page('/authbahn', false, '/authbahn', bahn(async (x, b) => { const at = x.q.at ?? ''; if (BAHN[at] === undefined || (at === 'members' && !x.staff.admin)) return k.notFound(x.reply); return html(x.reply, 200, authbahnPage(c, x.staff, at, (x.q.q ?? '').trim().toLowerCase().slice(0, 80), await b.all(), extra(x))); }));
+  const SAID: Record<string, string> = { add: 'is on the fast list now', refuse: 'was refused', unfast: 'is not on the fast list any more', block: 'is blocked for everybody', unblock: 'is not blocked any more', end: 'The member was disconnected.', time_yes: 'The time was given.', time_no: 'The request was refused.' };
+  change('/authbahn', false, 'AuthBahn', (_id, f) => bahnAt(f), bahn(async (x: Post, b) => {
+    const what = x.f.what ?? '', target = (x.f.target ?? '').trim().toLowerCase(); if (!Object.hasOwn(SAID, what) || (!['add', 'refuse'].includes(what) && !x.staff.admin)) return k.notFound(x.reply);
+    return done(x, bahnAt(x.f), () => b.act(what, target, (x.f.note ?? '').trim()), SAID[what]!.endsWith('.') ? SAID[what]! : `${target} ${SAID[what]}.`);
   }));
 }
