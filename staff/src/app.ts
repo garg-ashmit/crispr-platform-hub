@@ -7,6 +7,7 @@ import { Auth, SignInError } from './auth.js';
 import type { Config } from './config.js';
 import { messagePage, notFoundPage, waitingPage } from './view.js';
 import { askAll } from './waiting.js';
+import { reviewPages } from './review.js';
 import { staffPages } from './routes.js';
 
 const ASSETS: Record<string, string> = { 'app.css': 'text/css; charset=utf-8', 'logo.png': 'image/png', 'logo-on-dark.png': 'image/png', 'system.svg': 'image/svg+xml', 'release.svg': 'image/svg+xml', 'montserrat.woff2': 'font/woff2' };
@@ -97,9 +98,11 @@ export function buildApp(c: Config, pool: Pool, o: { log?: { write(line: string)
     return reply.header('set-cookie', cookie(SID, '', 0)).redirect(to, 303);
   });
 
+  const signInAgain = async (reply: FastifyReply, o: Parameters<typeof auth.begin>[0]) => { const { url, state, flow } = await auth.begin(o); return reply.header('set-cookie', cookie(flowName(state), flow, 900)).redirect(url, 303); };
+  reviewPages(app, { c, auth, html, notFound, sid: (req) => cookies(req)[SID], signIn: signInAgain });
   staffPages(app, {
     c, auth, html, notFound, sid: (req) => cookies(req)[SID], jar: cookies, noteCookie: `${SID}-note`, cookie,
-    signIn: async (reply, o) => { const { url, state, flow } = await auth.begin(o); return reply.header('set-cookie', cookie(flowName(state), flow, 900)).redirect(url, 303); },
+    signIn: signInAgain,
     ended: (reply) => html(reply.header('set-cookie', cookie(SID, '', 0)), 401, messagePage(c, 'refused')),
   });
   return app;

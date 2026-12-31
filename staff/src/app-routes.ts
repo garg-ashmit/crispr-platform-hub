@@ -1,5 +1,5 @@
 import type { FastifyReply } from 'fastify';
-import { changesPage, coursePage, coursesPage, filesPage, libraryPage, listingsPage, plansPage, queuePage, reportsPage, runningPage, switchesPage, type Extra } from './app-pages.js';
+import { changesPage, coursePage, coursesPage, filesPage, listingsPage, plansPage, reportsPage, runningPage, switchesPage, type Extra } from './app-pages.js';
 import { LibrarySide, RentalSide } from './apps.js';
 import type { Config, StaffApp } from './config.js';
 import { OneError, isId, query } from './one.js';
@@ -31,20 +31,7 @@ export function appPages(k: Kit): void {
   const name = (x: Post, other: string) => x.f.name?.slice(0, 120) || other;
 
   // ------------------------------------------------------------------------------------------------------------ Library
-  page('/library', false, '/library', lib(async (x, l) => html(x.reply, 200, libraryPage(c, x.staff, await l.overview(), l.reviewUrl, extra(x)))));
-  page('/library/queue', false, '/library/queue', lib(async (x, l) => html(x.reply, 200, queuePage(c, x.staff, await l.overview(), extra(x)))));
-  page('/library/thumb/:id', false, '/library', lib(async (x, l) => {
-    const res = await l.thumb(x.id).catch(() => undefined), size = Number(res?.headers.get('content-length') ?? 0);
-    if (!res?.ok || !/^image\/png\b/.test(res.headers.get('content-type') ?? '') || size > 2e6) { await res?.body?.cancel(); return k.notFound(x.reply); }
-    const b = Buffer.from(await res.arrayBuffer()); return b.length > 2e6 ? k.notFound(x.reply) : x.reply.type('image/png').header('cache-control', 'private, max-age=600').send(b);
-  }), { file: true });
-  change('/library/queue', false, 'reading queue', () => '/library/queue', lib(async (x: Post, l) => {
-    const ids = (x.f.order ?? '').split(','); if (ids.length > 200 || !ids.every((i) => isId(i))) return k.notFound(x.reply);
-    return done(x, '/library/queue', () => l.order(ids), 'The order was changed.');
-  }));
-  change('/library/queue/:id/remove', false, 'remove from the queue', () => '/library/queue', lib(async (x: Post, l) => done(x, '/library/queue', () => l.remove(x.id, (x.f.reason ?? '').trim()), `"${name(x, 'The file')}" was removed. You can undo it for one day.`)));
-  change('/library/queue/:id/undo', false, 'undo', () => '/library/queue', lib(async (x: Post, l) => done(x, '/library/queue', () => l.undo(x.id), `"${name(x, 'The file')}" is back.`)));
-
+  page('/library', false, '/library', async (x) => x.reply.redirect('/moderate', 303));
   page('/library/courses', false, '/library/courses', lib(async (x, l) => { const q = (x.q.q ?? '').slice(0, 80), show = ['empty', 'retired'].includes(x.q.show ?? '') ? x.q.show! : ''; return html(x.reply, 200, coursesPage(c, x.staff, q, show, await l.courses(q, show), extra(x))); }));
   page('/library/courses/new', false, '/library/courses', lib(async (x, l) => html(x.reply, 200, coursePage(c, x.staff, undefined, (await l.courses('-', '')).programmes, x.draft ?? { ...(x.q.code ? { code: x.q.code.slice(0, 12) } : {}), ...(x.q.title ? { title: x.q.title.slice(0, 200) } : {}) }, extra(x)))));
   const oneCourse = async (l: LibrarySide, code: string) => { for (const show of ['', 'retired']) { const r = await l.courses(code, show), it = r.items.find((i) => i.code === code); if (it) return { it, programmes: r.programmes }; } return undefined; };
@@ -76,8 +63,7 @@ export function appPages(k: Kit): void {
   // ------------------------------------------------------------------------------------------------------------ Rentals
   page('/rentals', false, '/rentals', rent(async (x, r) => html(x.reply, 200, listingsPage(c, x.staff, await r.listings(), extra(x)))));
   change('/rentals/listings/:id', false, 'listing', () => '/rentals', rent(async (x: Post, r) => {
-    if (x.f.decision !== 'approve' && x.f.decision !== 'refuse') return k.notFound(x.reply); const ok = x.f.decision === 'approve';
-    return done(x, '/rentals', () => r.decide(x.id, ok, (x.f.reason ?? '').trim()), `"${name(x, 'The listing')}" was ${ok ? 'published' : 'refused'}.`);
+    return done(x, '/rentals', () => r.takeDown(x.id, (x.f.reason ?? '').trim()), `"${name(x, 'The listing')}" is not shown any more.`);
   }));
   const runningAt = (f: Fields) => `/rentals/running${query({ state: f.state, backend: f.backend, owner: f.owner, problems: f.problems })}`, short = (v: string | undefined) => (v && isId(v) ? v : undefined);
   const filter = (f: Fields) => ({ ...(short(f.state) ? { state: f.state! } : {}), ...(short(f.backend) ? { backend: f.backend! } : {}), ...(short(f.owner) ? { owner: f.owner! } : {}), ...(f.problems ? { problems: '1' } : {}) });

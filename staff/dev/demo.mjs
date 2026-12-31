@@ -42,7 +42,7 @@ createServer(async (q, r) => {
 const app = (id, items) => new Promise((ok) => { const s = createServer((_q, r) => { if (items) json(r, { app: id, items: items.map(([label, waiting, minutes]) => ({ kind: 'demo', label, waiting, oldest_at: waiting ? new Date(Date.now() - minutes * 60_000).toISOString() : null, path: '/moderate' })) }); }).listen(0, '127.0.0.1', () => ok(`http://127.0.0.1:${s.address().port}`)); });
 const apps = appsStub(), real = (id) => new Promise((ok) => { const s = createServer(apps.handler(id, who)).listen(0, '127.0.0.1', () => ok(`http://127.0.0.1:${s.address().port}`)); });
 const APPS = JSON.stringify([
-  { id: 'content-portal', name: 'Library', url: 'http://localhost:18100', api: await real('content-portal') },
+  { id: 'content-portal', name: 'Library', url: process.env.DEMO_LIBRARY_URL ?? 'http://localhost:18100', api: process.env.DEMO_LIBRARY ?? await real('content-portal') },
   { id: 'rental-service', name: 'Rentals', url: 'http://localhost:18400', api: await real('rental-service') },
   { id: 'game-lobbies', name: 'Game Lobbies', url: 'http://localhost:18500', api: await app('game-lobbies', [['Player reports', 2, 1500]]) },
   { id: 'authbahn', name: 'AuthBahn', url: 'http://localhost:18990', api: await app('authbahn') }]);

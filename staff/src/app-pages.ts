@@ -1,9 +1,8 @@
-import type { Change, Course, Library, Listing, Proposed, PublishedFile, Rental, Report, Settings, Switch } from './apps.js';
+import type { Change, Course, Listing, Proposed, PublishedFile, Rental, Report, Settings, Switch } from './apps.js';
 import type { Staff } from './auth.js';
 import type { Config } from './config.js';
 import { ago, count, empty, hidden, n, note, options, tabs, when, type Fields, type Note } from './pages.js';
 import { esc, frame } from './view.js';
-import { age } from './waiting.js';
 
 /** Pages about the Library and Rentals. Like all others: no scripts, everything works with the keyboard and on a phone. */
 export interface Extra { note?: Note | undefined; draft?: Fields | undefined }
@@ -13,28 +12,8 @@ const field = (label: string, name: string, value: unknown, more = '') => `<labe
 const more = (label: string, body: string, o: { open?: boolean; cls?: string } = {}) => `<details class="${o.cls ?? 'pop'}"${o.open ? ' open' : ''}><summary class="btn ghost small">${label}</summary>${body}</details>`;
 
 // ---------------------------------------------------------------------------------------------------------------- Library
-const LIB: [string, string][] = [['/library', 'To review'], ['/library/queue', 'Reading queue'], ['/library/courses', 'Courses'], ['/library/files', 'Published files'], ['/library/changes', 'Changes']];
-const libTabs = (at: string) => tabs('Library', LIB.map(([h, t]): [string, string, boolean] => [h, t, h === at]));
-
-export function libraryPage(c: Config, s: Staff, l: Library, review: string, o: Extra): string {
-  const now = new Date(), total = l.courses.reduce((a, x) => a + x.waiting, 0);
-  return frame(c, 'Library', `<div class="head"><div><h1>Library</h1><p class="muted">${total ? `${count(total, 'file')} to review in ${count(l.courses.length, 'course')}.` : 'No file is waiting for a decision.'}</p></div>${l.links ? `<a class="btn ghost" href="${esc(review)}">${count(l.links, 'suggested link')}</a>` : ''}</div>${libTabs('/library')}${note(o.note)}
-${l.proposed ? `<div class="card note"><p>${count(l.proposed, 'course code')} not on the list yet. <a href="/library/courses">Decide</a></p></div>` : ''}
-${l.courses.length ? `<div class="cards">${l.courses.map((x) => `<a class="tile" href="${esc(x.href)}"><span class="between"><b>${esc(x.code)}</b><span class="tag">${n(x.waiting)}</span></span><span>${esc(x.title || 'Not on the list of courses')}</span><span class="small muted">${[x.papers ? count(x.papers, 'question paper') : '', x.waiting - x.papers ? `${n(x.waiting - x.papers)} course material` : ''].filter(Boolean).join(', ')}. Oldest: ${esc(age(x.oldest, now))}</span></a>`).join('')}</div>
-<p class="small muted">A course opens the review: compare the copies of an exam, publish the best one, give one token for a good effort, or reject. The arrow keys work there.</p>` : empty('Everything is decided.')}`, s, '/library');
-}
-
-export function queuePage(c: Config, s: Staff, l: Library, o: Extra): string {
-  const ids = l.reading.map((r) => r.id), pages = l.reading.reduce((a, r) => a + r.pages, 0);
-  const move = (i: number, to: number) => { const x = [...ids]; x.splice(to, 0, ...x.splice(i, 1)); return x.join(','); };
-  const go = (label: string, i: number, to: number, off: boolean) => `<button class="btn ghost small" name="order" value="${off ? '' : move(i, to)}"${off ? ' disabled' : ''}>${label}</button>`;
-  return frame(c, 'Reading queue', `<h1>Reading queue</h1><p class="muted lead">The computer reads every new file before it can be reviewed. It uses a fixed share of the server, so a long queue never slows the apps down. ${ids.length ? `${count(ids.length, 'file')}, ${count(pages, 'page')}.` : ''}</p>${libTabs('/library/queue')}${note(o.note)}
-${ids.length ? `<ol class="strip">${l.reading.map((r, i) => `<li class="doc"><span class="no">${i + 1}</span><span class="sheet" tabindex="0">${r.thumb ? `<img src="/library/thumb/${esc(r.id)}" alt="First page" loading="lazy">` : '<span>PDF</span>'}</span>
-<b class="t">${esc(r.title)}</b><span class="small muted">${esc(r.course)}, ${count(r.pages, 'page')}<br>ready in about ${count(r.minutes, 'minute')}</span>
-<form method="post" action="/library/queue" class="mini">${hidden(s, keep(o))}${go('First', i, 0, i === 0)}${go('Earlier', i, i - 1, i === 0)}${go('Later', i, i + 1, i === ids.length - 1)}</form>
-${more('Remove', `<form class="fields" method="post" action="/library/queue/${esc(r.id)}/remove">${hidden(s, { name: r.title, ...keep(o) })}<label class="fl">Reason, the student sees it<input name="reason" list="why" minlength="3" maxlength="300" required value="${o.draft?.id === r.id ? esc(o.draft.reason ?? '') : ''}"></label><button class="btn danger small">Remove</button></form>`, { open: o.draft?.id === r.id })}</li>`).join('')}</ol><datalist id="why"><option value="Not study material"><option value="Already in the library"><option value="Too blurry to read"><option value="Pages are missing"></datalist>` : empty('Nothing is waiting to be read.')}
-${l.undo.length ? `<h2>Removed or rejected in the last day</h2><div class="card list">${l.undo.map((u) => `<div class="row"><div class="grow"><p class="strong">${esc(u.title)}</p><p class="small muted">${u.effort ? 'Good effort' : 'Rejected'}: ${esc(u.reason)}. Can be undone until ${esc(when(c, u.until))}.</p></div><form method="post" action="/library/queue/${esc(u.id)}/undo">${hidden(s, { name: u.title, ...keep(o) })}<button class="btn ghost">Undo</button></form></div>`).join('')}</div>` : ''}`, s, '/library');
-}
+const LIB: [string, string][] = [['/moderate', 'Review'], ['/library/courses', 'Courses'], ['/library/files', 'Published files'], ['/library/changes', 'Changes']];
+export const libTabs = (at: string) => tabs('Library', LIB.map(([h, t]): [string, string, boolean] => [h, t, h === at]));
 
 const places = (x: Course) => { const by = new Map<string, number[]>(); for (const o of x.offerings) by.set(o.programme, [...(by.get(o.programme) ?? []), o.semester]); return [...by].map(([p, sem]) => `${p} ${sem.map((k) => (k ? `sem ${k}` : 'elective')).join(', ')}`).join(' · '); };
 export function coursesPage(c: Config, s: Staff, q: string, show: string, l: { items: Course[]; proposed: Proposed[] }, o: Extra): string {
@@ -43,7 +22,7 @@ ${l.proposed.length ? `<h2>Codes from students that are not on the list</h2><div
 <div class="choice"><a class="btn ghost" href="/library/courses/new?${new URLSearchParams({ code: p.code, title: p.name })}">Add to the list</a><form class="inline" method="post" action="/library/courses/${esc(p.code)}/join">${hidden(s, { from: 'list', ...keep(o) })}<label class="sr" for="i-${esc(p.code)}">Belongs to the course</label><input id="i-${esc(p.code)}" name="into" list="codes" placeholder="belongs to ..." maxlength="12" required><button class="btn ghost">Move files</button></form></div></section>`).join('')}</div>` : ''}
 <form class="filter" method="get" action="/library/courses" role="search"><label for="q">Search</label><input id="q" name="q" value="${esc(q)}" maxlength="80" placeholder="Code, name or short name"><label for="show">Show</label><select id="show" name="show">${options([['', 'Current courses'], ['empty', 'Without any file'], ['retired', 'Retired']], show)}</select><button class="btn ghost">Show</button></form>
 ${l.items.length ? `<p class="small muted">${count(l.items.length, 'course')}</p><div class="card list">${l.items.map((x) => `<a class="row link" href="/library/courses/${esc(x.code)}"><span class="grow"><b>${esc(x.code)}</b> ${esc(x.title)}${x.retired ? ' <span class="tag plain">Retired</span>' : ''}<span class="block small muted">${esc(places(x) || 'No branch yet')}</span></span><span class="small muted right">${count(x.papers, 'paper')}<br>${n(x.material)} material${x.waiting ? `<br><b>${n(x.waiting)} waiting</b>` : ''}</span></a>`).join('')}</div>` : empty('No course found.')}
-<datalist id="codes">${l.items.map((x) => `<option value="${esc(x.code)}">${esc(x.title)}</option>`).join('')}</datalist>`, s, '/library');
+<datalist id="codes">${l.items.map((x) => `<option value="${esc(x.code)}">${esc(x.title)}</option>`).join('')}</datalist>`, s, '/moderate');
 }
 
 /** One course, or a new one. */
@@ -57,7 +36,7 @@ ${x ? `<p class="muted">${count(x.papers, 'published paper')}, ${n(x.material)} 
 <fieldset><legend>Branches and semesters</legend><div class="scroll"><table class="ticks"><thead><tr><th scope="col">Branch</th>${SEM.map((k) => `<th scope="col">${k || 'Elective'}</th>`).join('')}</tr></thead><tbody>${Object.entries(programmes).map(([p, name]) => `<tr><th scope="row">${esc(p)} <span class="small muted">${esc(name)}</span></th>${SEM.map((k) => `<td><input type="checkbox" name="o-${esc(p)}-${k}" value="1" aria-label="${esc(p)}, ${k ? `semester ${k}` : 'elective'}"${has(p, k) ? ' checked' : ''}></td>`).join('')}</tr>`).join('')}</tbody></table></div></fieldset>
 ${x ? `<label class="check"><input type="checkbox" name="retired" value="1"${(f.sent ? f.retired : x.retired) ? ' checked' : ''}> Retired: no longer taught. Its files stay available${files ? '' : '; without files it disappears from the Library'}.</label>` : ''}
 <p><button class="btn">${x ? 'Save' : 'Add the course'}</button></p>${x ? '<p class="small muted">A new code moves all files of this course with it.</p>' : ''}</form>
-${x ? `<div class="card"><h2>The same course exists twice?</h2><form class="fields" method="post" action="/library/courses/${esc(x.code)}/join">${hidden(s, keep(o))}<p>All files, links and branches of ${esc(x.code)} go to the other course, and ${esc(x.code)} disappears from the list. Its code stays as a short name.</p><div class="inline">${field('Join into', 'into', '', 'maxlength="12" required placeholder="CSL302"')}<button class="btn danger">Join</button></div></form></div>` : ''}`, s, '/library');
+${x ? `<div class="card"><h2>The same course exists twice?</h2><form class="fields" method="post" action="/library/courses/${esc(x.code)}/join">${hidden(s, keep(o))}<p>All files, links and branches of ${esc(x.code)} go to the other course, and ${esc(x.code)} disappears from the list. Its code stays as a short name.</p><div class="inline">${field('Join into', 'into', '', 'maxlength="12" required placeholder="CSL302"')}<button class="btn danger">Join</button></div></form></div>` : ''}`, s, '/moderate');
 }
 
 const EXAM: Record<string, string> = { mid_sem: 'Mid sem', end_sem: 'End sem', end_sem_reexam: 'Re-exam', sessional_1: 'Sessional 1', sessional_2: 'Sessional 2', other: 'Other exam' };
@@ -67,7 +46,7 @@ export function filesPage(c: Config, s: Staff, q: string, of: string, items: Pub
   return frame(c, 'Published files', `<h1>Published files</h1><p class="muted lead">A file that stands in the wrong place is moved here. The file itself does not change.</p>${libTabs('/library/files')}${note(o.note)}
 <form class="filter" method="get" action="/library/files" role="search"><label for="q">Search</label><input id="q" name="q" value="${esc(q)}" maxlength="80" placeholder="Title"><label for="course">Course</label><input id="course" name="course" value="${esc(of)}" maxlength="12" class="short" placeholder="CSL301"><button class="btn ghost">Show</button></form>
 ${items === undefined ? '' : items.length ? `<div class="card list">${items.map((f) => { const d = o.draft?.id === f.id ? o.draft : undefined; return `<section class="row" aria-label="${esc(f.title)}"><div class="grow"><p class="strong"><a href="${esc(url(f.id))}">${esc(f.title)}</a></p><p class="small muted">${esc(f.course)}, ${f.paper ? `${esc(EXAM[f.exam ?? ''] ?? 'Exam')}, ` : 'course material, '}${yearText(f.year)}${f.pages ? `, ${count(f.pages, 'page')}` : ''}</p></div>
-${more('Move', `<form class="fields" method="post" action="/library/files/${esc(f.id)}">${hidden(s, { q, of, name: f.title, ...keep(o) })}<div class="gridf">${field('Course', 'course', d?.course ?? f.course, 'maxlength="12" required')}${f.paper ? `<label class="fl">Exam<select name="exam">${options(Object.entries(EXAM), d?.exam ?? f.exam ?? 'other')}</select></label>` : ''}<label class="fl">Year<select name="year">${options(years, d?.year ?? String(f.year))}</select></label></div><button class="btn small">Move the file</button></form>`, { open: !!d })}</section>`; }).join('')}</div>${items.length >= 100 ? '<p class="muted">Only the first 100 are shown.</p>' : ''}` : empty('No published file found.')}`, s, '/library');
+${more('Move', `<form class="fields" method="post" action="/library/files/${esc(f.id)}">${hidden(s, { q, of, name: f.title, ...keep(o) })}<div class="gridf">${field('Course', 'course', d?.course ?? f.course, 'maxlength="12" required')}${f.paper ? `<label class="fl">Exam<select name="exam">${options(Object.entries(EXAM), d?.exam ?? f.exam ?? 'other')}</select></label>` : ''}<label class="fl">Year<select name="year">${options(years, d?.year ?? String(f.year))}</select></label></div><button class="btn small">Move the file</button></form>`, { open: !!d })}</section>`; }).join('')}</div>${items.length >= 100 ? '<p class="muted">Only the first 100 are shown.</p>' : ''}` : empty('No published file found.')}`, s, '/moderate');
 }
 
 export function changesPage(c: Config, s: Staff, l: Change[]): string {
@@ -81,23 +60,21 @@ export function changesPage(c: Config, s: Staff, l: Change[]): string {
     return `${x.action === 'move_published' ? `Moved "${String(from.title)}"` : `Changed ${String(from.code)}`}: ${what}${files}`;
   };
   return frame(c, 'Changes', `<h1>Changes</h1><p class="muted lead">Courses and published files, the newest first. Nobody can change this list.</p>${libTabs('/library/changes')}
-${l.length ? `<div class="card list">${l.map((x) => `<div class="row"><div class="grow"><p>${esc(line(x))}</p></div><span class="small muted right">${esc(when(c, x.at))}</span></div>`).join('')}</div>` : empty('Nothing was changed yet.')}`, s, '/library');
+${l.length ? `<div class="card list">${l.map((x) => `<div class="row"><div class="grow"><p>${esc(line(x))}</p></div><span class="small muted right">${esc(when(c, x.at))}</span></div>`).join('')}</div>` : empty('Nothing was changed yet.')}`, s, '/moderate');
 }
 
 // ---------------------------------------------------------------------------------------------------------------- Rentals
-const RENT: [string, string, boolean][] = [['/rentals', 'Listings to review', false], ['/rentals/running', 'Rentals', true], ['/rentals/reports', 'Abuse reports', true], ['/rentals/plans', 'Plans and limits', true], ['/rentals/switches', 'Switches', true]];
+const RENT: [string, string, boolean][] = [['/rentals', 'Listings', false], ['/rentals/running', 'Rentals', true], ['/rentals/reports', 'Abuse reports', true], ['/rentals/plans', 'Plans and limits', true], ['/rentals/switches', 'Switches', true]];
 const rentTabs = (s: Staff, at: string) => (s.admin ? tabs('Rentals', RENT.map(([h, t]): [string, string, boolean] => [h, t, h === at])) : '');
 const BACKEND: Record<string, string> = { hosting: 'Hosting', 'linux-instances': 'Linux Playground', 'game-lobbies': 'Game Lobbies' };
-const bytes = (b: number) => (b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1000))} kB`);
 const reason = (o: Extra, id: string, label = 'Reason, it goes into the log') => `<label class="fl">${label}<input name="reason" minlength="3" maxlength="300" required value="${o.draft?.id === id ? esc(o.draft.reason ?? '') : ''}"></label>`;
 
 export function listingsPage(c: Config, s: Staff, l: Listing[], o: Extra): string {
-  const now = new Date(), row = (k: string, v: string) => (v ? `<div><dt>${k}</dt><dd>${v}</dd></div>` : ''), safe = (u: string) => /^https:\/\//.test(u);
+  const now = new Date(), safe = (u: string) => /^https:\/\//.test(u);
   const link = (u: string) => (safe(u) ? `<a href="${esc(u)}" rel="noreferrer">${esc(u.replace('https://', ''))}</a>` : esc(u));
-  return frame(c, 'Listings', `<h1>Listings to review</h1><p class="muted lead">Websites and games that students want to show on campus. Open the website or game before you decide. Your own listings are decided by somebody else.</p>${rentTabs(s, '/rentals')}${note(o.note)}
-${l.map((x) => `<section class="card" aria-label="${esc(x.title)}"><div class="head tight"><div><p class="big">${esc(x.title)}</p><p class="small muted">${x.game ? 'Game' : 'Website'} by ${esc(x.maker)}, ${esc(ago(x.at, now))}</p></div><a class="btn ghost small" href="${esc(x.href)}">Poster and preview</a></div>
-<p class="said">${esc(x.description)}</p><dl class="facts">${row('Address', link(x.address))}${row('Category', esc(x.category))}${row('Players', esc(x.players))}${row('Systems', esc(x.systems))}${row('Source code', x.source ? link(x.source) : '')}${row('Files, scanned for viruses', x.files.map((f) => `${esc(f.name)} (${bytes(f.bytes)})`).join('<br>'))}</dl>${x.howTo ? `<h2>How to run</h2><p class="said">${esc(x.howTo)}</p>` : ''}
-<div class="two"><form method="post" action="/rentals/listings/${esc(x.id)}">${hidden(s, { decision: 'approve', name: x.title, ...keep(o) })}<button class="btn wide">Publish</button></form>${more('Refuse', `<form class="fields" method="post" action="/rentals/listings/${esc(x.id)}">${hidden(s, { decision: 'refuse', name: x.title, ...keep(o) })}<label class="fl">Reason, the author sees it<textarea name="reason" rows="3" minlength="5" maxlength="300" required>${o.draft?.id === x.id ? esc(o.draft.reason ?? '') : ''}</textarea></label><button class="btn danger">Refuse</button></form>`, { open: o.draft?.id === x.id, cls: 'block-d' })}</div></section>`).join('') || empty('No listing is waiting.')}`, s, '/rentals');
+  return frame(c, 'Listings', `<h1>Listed websites and games</h1><p class="muted lead">Listings are visible at once, without a review; game files are scanned for viruses first. If something should not be shown, take it down: the website itself keeps running.</p>${rentTabs(s, '/rentals')}${note(o.note)}
+${l.length ? `<div class="card list">${l.map((x) => `<section class="row" aria-label="${esc(x.title)}"><div class="grow"><p class="strong">${esc(x.title)} <span class="tag plain">${x.game ? 'Game' : 'Website'}</span></p><p class="small muted">by ${esc(x.maker)}, listed ${esc(ago(x.at, now))}. ${link(x.address)}</p><p class="said small">${esc(x.description)}</p></div>
+${more('Take down', `<form class="fields" method="post" action="/rentals/listings/${esc(x.id)}">${hidden(s, { name: x.title, ...keep(o) })}<label class="fl">Reason, the author sees it<input name="reason" minlength="5" maxlength="300" required value="${o.draft?.id === x.id ? esc(o.draft.reason ?? '') : ''}"></label><button class="btn danger small">Take down</button></form>`, { open: o.draft?.id === x.id })}</section>`).join('')}</div>` : empty('Nothing is listed at the moment.')}`, s, '/rentals');
 }
 
 const STATE: Record<string, string> = { requested: 'Requested', queued: 'In the queue', provisioning: 'Starting', active: 'Active', expiring: 'Ends soon', stopping: 'Stopping', stopped: 'Stopped', failed: 'Failed', deleted: 'Deleted' };

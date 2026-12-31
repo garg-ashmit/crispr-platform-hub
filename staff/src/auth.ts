@@ -9,7 +9,8 @@ import { hash, random, sealer } from './seal.js';
  * The access token lives about 10 minutes and we keep no refresh token: when it is over, the browser goes to Crispr One and comes straight back with a new one.
  * So a role that was taken away is gone here after 10 minutes at the latest.
  */
-export interface Staff { sub: string; name: string; admin: boolean; csrf: string; accessToken: string }
+/** until: when the access token ends and the browser has to look in at Crispr One */
+export interface Staff { until: Date; sub: string; name: string; admin: boolean; csrf: string; accessToken: string }
 export type Found = { state: 'ok'; staff: Staff; draft: boolean } | { state: 'renew'; sub: string; until: Date; csrf: string } | { state: 'none' } | { state: 'ended' };
 
 /** What somebody typed when the token was just over: kept, encrypted, until the new token is there. Never an authenticator code. */
@@ -118,13 +119,13 @@ export class Auth {
     if (!sid) return { state: 'none' };
     if (sid.length > 100) return { state: 'ended' };
     const key = hash(sid);
-    const { rows: [s] } = await this.pool.query<{ sub: string; csrf: string; sealed: Buffer; expires_at: Date; fresh: boolean; has_draft: boolean }>(
+    const { rows: [s] } = await this.pool.query<{ sub: string; csrf: string; sealed: Buffer; expires_at: Date; access_expires_at: Date; fresh: boolean; has_draft: boolean }>(
       `UPDATE sessions SET last_seen_at = now() WHERE id_hash = $1 AND expires_at > now() AND last_seen_at > now() - make_interval(mins => $2)
-       RETURNING sub, csrf, sealed, expires_at, access_expires_at > now() AS fresh, draft IS NOT NULL AS has_draft`, [key, this.c.idleMinutes]);
+       RETURNING sub, csrf, sealed, expires_at, access_expires_at, access_expires_at > now() AS fresh, draft IS NOT NULL AS has_draft`, [key, this.c.idleMinutes]);
     if (!s) return { state: 'ended' };
     if (!s.fresh) return { state: 'renew', sub: s.sub, until: s.expires_at, csrf: s.csrf };
     const x = this.box.open<Sealed>(s.sealed, key);
-    return x ? { state: 'ok', draft: s.has_draft, staff: { sub: s.sub, csrf: s.csrf, name: x.name, admin: x.admin, accessToken: x.access } } : { state: 'ended' };
+    return x ? { state: 'ok', draft: s.has_draft, staff: { until: s.access_expires_at, sub: s.sub, csrf: s.csrf, name: x.name, admin: x.admin, accessToken: x.access } } : { state: 'ended' };
   }
 
   async keepDraft(sid: string, d: Draft): Promise<void> {

@@ -25,7 +25,7 @@ describe.skipIf(!DB)('the pages of the Library and Rentals', () => {
   /** Opens a page, fills in its form and follows to the page that tells the result. */
   const submit = async (b: Browser, page: string, action: string, f: Record<string, string>, which = 0) => { const h = forms((await b.go(page)).body, action)[which]; expect(h, `${action} on ${page}`).toBeTruthy(); const r = await send(b, action, { ...h, ...f }); return r.statusCode === 303 ? b.go(r.headers.location as string) : r; };
   const writes = () => apps.calls.filter((c) => c.method !== 'GET');
-  const MODS = ['/library', '/library/queue', '/library/courses', '/library/courses/new', '/library/courses/CSL301', '/library/files', '/library/files?q=end', '/library/changes', '/rentals'], ADMINS = ['/rentals/running', '/rentals/reports', '/rentals/plans', '/rentals/switches'];
+  const MODS = ['/moderate', '/moderate/c/CSL301', '/library/courses', '/library/courses/new', '/library/courses/CSL301', '/library/files', '/library/files?q=end', '/library/changes', '/rentals'], ADMINS = ['/rentals/running', '/rentals/reports', '/rentals/plans', '/rentals/switches'];
 
   it('everything opens for an admin; a moderator gets 404 on the admins\' pages, without a call, and does not see them', async () => {
     const a = await signedIn(ADMIN()); for (const p of [...MODS, ...ADMINS]) expect([p, (await a.go(p)).statusCode]).toEqual([p, 200]);
@@ -37,19 +37,30 @@ describe.skipIf(!DB)('the pages of the Library and Rentals', () => {
     const s = new Browser(app); expect((await s.signIn(one, person(['student']))).statusCode).toBe(404); for (const p of [...MODS, ...ADMINS]) expect((await s.go(p)).statusCode).toBe(303);
   });
   it('nothing is sent without the hidden word of the session, and each call carries the person who clicked', async () => {
-    const b = await signedIn(ADMIN()); for (const p of ['/library/queue', '/library/courses', '/library/courses/CSL301', '/library/courses/CSL301/join', '/rentals/limits', '/rentals/switches/all']) expect((await send(b, p, { key: crypto.randomUUID(), csrf: 'x', what: 'stop' })).statusCode).toBe(404);
-    expect(writes()).toEqual([]); const A = ADMIN(), B = MOD(), x = await signedIn(A), y = await signedIn(B); await Promise.all([x.go('/library'), y.go('/library')]); expect(apps.calls.map((c) => c.sub).sort()).toEqual([A.sub, B.sub].sort());
+    const b = await signedIn(ADMIN()); for (const p of ['/library/courses', '/library/courses/CSL301', '/library/courses/CSL301/join', '/rentals/limits', '/rentals/switches/all']) expect((await send(b, p, { key: crypto.randomUUID(), csrf: 'x', what: 'stop' })).statusCode).toBe(404);
+    expect(writes()).toEqual([]); const A = ADMIN(), B = MOD(), x = await signedIn(A), y = await signedIn(B); await Promise.all([x.go('/moderate'), y.go('/moderate')]); expect(apps.calls.map((c) => c.sub).sort()).toEqual([A.sub, B.sub].sort());
   });
-  it('the first page leads to our own pages for the Library and Rentals', async () => { const h = (await (await signedIn(ADMIN())).go('/')).body; for (const x of ['href="/library"', 'href="/rentals"', 'href="/rentals/running?problems=1"']) expect(h).toContain(x); });
+  it('the first page leads to our own pages for the Library and Rentals', async () => { const h = (await (await signedIn(ADMIN())).go('/')).body; for (const x of ['href="/moderate"', 'href="/rentals"', 'href="/rentals/running?problems=1"']) expect(h).toContain(x); });
 
-  it('reading queue: order, remove with a reason, undo', async () => {
-    const b = await signedIn(MOD()), ids = () => apps.reading.map((r: { id: string }) => r.id), was = ids();
-    const page = (await b.go('/library/queue')).body, order = [...page.matchAll(/name="order" value="([^"]*)">(First|Earlier|Later)/g)]; expect(page).toContain('210 pages');
-    await submit(b, '/library/queue', '/library/queue', { order: order.filter((m) => m[2] === 'First').at(-1)![1]! }); expect(ids()).toEqual([was[3], was[0], was[1], was[2]]);
-    const r = await submit(b, '/library/queue', `/library/queue/${was[1]}/remove`, { reason: 'Not study material' }); expect(r.body).toContain('was removed. You can undo it'); expect(ids()).not.toContain(was[1]);
-    expect((await submit(b, '/library/queue', `/library/queue/${was[1]}/undo`, {})).body).toContain('is back'); expect(ids()).toContain(was[1]);
-    expect((await submit(b, '/library/queue', `/library/queue/${was[0]}/remove`, { reason: '' })).body).toContain('Please give a reason');
-    expect((await submit(b, '/library/queue', '/library/queue', { order: '../x,<b>' })).statusCode).toBe(404);
+  const word = async (b: Browser) => /data-csrf="([^"]+)"/.exec((await b.go('/moderate')).body)![1]!;
+  it('review: the pages of the Library stand inside our bar, with our session and never with a cookie', async () => {
+    const b = await signedIn(MOD()), r = await b.go('/moderate'); expect(r.statusCode).toBe(200); for (const x of ['Manage requests', 'class="second"', 'class="on" aria-current="true">Review<', '/assets/frame.css', 'Every decision is recorded']) expect(r.body).toContain(x); expect(r.body).not.toContain('<!--portal');
+    expect(Number(/data-until="(\d+)"/.exec(r.body)![1])).toBeGreaterThan(Date.now()); expect(r.headers['content-security-policy']).toMatch(/script-src 'self' 'wasm-unsafe-eval'/); expect(r.headers['content-security-policy']).not.toMatch(/script-src[^;]*unsafe-inline/);
+    expect(apps.calls.at(-1)).toMatchObject({ path: '/moderate', cookie: undefined }); expect((await b.go('/library/courses')).headers['content-security-policy']).not.toContain('script');
+    expect((await b.go('/moderate/11111111-1111-4111-8111-111111111111/panel')).body).toContain('href="https://library.example/items/7"');
+    const f = await app.inject({ url: '/moderate/11111111-1111-4111-8111-111111111111/file', headers: { cookie: [...b.jar].map(([k, v]) => `${k}=${v}`).join('; '), range: 'bytes=0-3' } }); expect([f.statusCode, f.body, f.headers['content-range'], f.headers['content-security-policy']]).toEqual([206, '%PDF', 'bytes 0-3/9', "default-src 'none'; sandbox"]);
+  });
+  it('review: a decision needs the hidden word, and only known addresses are passed on', async () => {
+    const b = await signedIn(MOD()), id = '11111111-1111-4111-8111-111111111111', csrf = await word(b); apps.calls = [];
+    for (const f of [{}, { csrf: 'x' }]) expect((await send(b, `/moderate/${id}/approve`, f as Record<string, string>)).statusCode).toBe(403); expect(apps.calls).toEqual([]);
+    expect((await send(b, `/moderate/${id}/approve`, { csrf, seen: '1,2' })).statusCode).toBe(200); expect(apps.calls[0]).toMatchObject({ method: 'POST', path: `/moderate/${id}/approve`, body: { seen: '1,2', csrf } });
+    for (const p of ['/moderate/../v1/me', '/moderate/x/y/z', '/moderate//evil.example', `/moderate/${id}/delete`, '/items/x/thumb']) expect([p, (await b.go(p)).statusCode]).toEqual([p, 404]); expect(apps.calls.length).toBe(1);
+  });
+  it('review: when the sign-in is over a page goes to Crispr One and back, a script gets 401; strangers get nothing', async () => {
+    const b = await signedIn(MOD()), csrf = await word(b); await db.query('UPDATE sessions SET access_expires_at = now()');
+    const p = await b.go('/moderate/c/CSL301?tab=end'); expect(p.statusCode).toBe(303); expect(new URL(p.headers.location as string).origin).toBe(one.url); expect((await send(b, '/moderate/queue', { csrf, ids: '' })).statusCode).toBe(401);
+    const s = new Browser(app); expect((await s.go('/moderate')).statusCode).toBe(303); expect((await s.signIn(one, person(['student']))).statusCode).toBe(404);
+    expect((await app.inject('/assets/moderate.js')).body).toBe('/* library */'); for (const x of ['/assets/../v1/me', '/assets/a/b', '/assets/.env', '/assets/pdfjs/../../x']) expect((await app.inject(x)).statusCode).toBe(404);
   });
   it('courses: add from a proposed code, change with branches, a wrong form comes back filled, join', async () => {
     const b = await signedIn(MOD()); expect((await b.go('/library/courses')).body).toContain('CSL455');
@@ -66,9 +77,9 @@ describe.skipIf(!DB)('the pages of the Library and Rentals', () => {
     const b = await signedIn(MOD()), f = apps.files[0], r = await submit(b, '/library/files?q=artificial', `/library/files/${f.id}`, { course: 'CSL301', exam: 'mid_sem', year: '2023' }); expect(r.body).toContain('was moved'); expect(r.body).toContain('value="artificial"'); expect(f).toMatchObject({ course: 'CSL301', exam_type: 'mid_sem', year: 2023 });
     expect((await submit(b, '/library/files?q=artificial', `/library/files/${f.id}`, { course: 'NOPE1', exam: 'mid_sem', year: '2023' })).body).toContain('This course is not on the list. Add the course first.');
   });
-  it('listings: publish, refuse with a reason, somebody else was faster', async () => {
-    const b = await signedIn(MOD()), [x, y] = apps.listings; expect((await submit(b, '/rentals', `/rentals/listings/${x.id}`, {}, 0)).body).toContain('was published'); expect(writes().at(-1)!.body).toEqual({ decision: 'approve' });
-    const h = forms((await b.go('/rentals')).body, `/rentals/listings/${y.id}`)[1]!; apps.listings = []; const r = await send(b, `/rentals/listings/${y.id}`, { ...h, reason: 'It does not start.' }); expect((await b.go(r.headers.location as string)).body).toContain('This entry is not waiting any more'); expect(writes().at(-1)!.body).toEqual({ decision: 'refuse', reason: 'It does not start.' });
+  it('listings: everything is visible at once; a moderator takes one down with a reason', async () => {
+    const b = await signedIn(MOD()), [x] = apps.listings, page = (await b.go('/rentals')).body; expect(page).toContain('Sketch2Shape'); expect(page).not.toMatch(/>(Publish|Refuse)</);
+    expect((await submit(b, '/rentals', `/rentals/listings/${x.id}`, { reason: 'x' })).body).toContain('A reason is required'); expect((await submit(b, '/rentals', `/rentals/listings/${x.id}`, { reason: 'It copies a sign-in page.' })).body).toContain('is not shown any more'); expect(writes().at(-1)!.body).toEqual({ decision: 'take_down', reason: 'It copies a sign-in page.' });
   });
   it('rentals, reports, plans, places, limits and switches', async () => {
     const b = await signedIn(ADMIN()), [r] = apps.rentals; expect((await submit(b, '/rentals/running?backend=hosting', `/rentals/running/${r.id}`, { reason: 'Mining coins' })).body).toContain('is being stopped'); expect(r).toMatchObject({ state: 'stopping', locked: true });
@@ -91,13 +102,14 @@ describe.skipIf(!DB)('the pages of the Library and Rentals', () => {
   });
   it('an app that is down, says no to the token, answers nonsense, or is too old: a page that says so, and the session stays', async () => {
     const b = await signedIn(ADMIN());
-    for (const [spoil, text] of [[{ status: 500, body: {} }, 'Library does not answer'], [{ status: 401, body: {} }, 'Library did not accept your sign-in'], [{ status: 200, body: { courses: 'x' } }, 'Library does not answer'], [{ status: 404, body: {} }, 'This version of Library cannot do this yet'], [{ status: 403, body: { code: 'forbidden', title: 'Moderators only' } }, 'Moderators only']] as const) {
-      apps.spoil = () => spoil; const r = await b.go('/library'); expect([text, r.body.includes(text)]).toEqual([text, true]); expect(r.statusCode).toBeGreaterThanOrEqual(400); apps.spoil = undefined; expect((await b.go('/library')).statusCode).toBe(200);
+    for (const [spoil, text] of [[{ status: 500, body: {} }, 'Library does not answer'], [{ status: 401, body: {} }, 'Library did not accept your sign-in'], [{ status: 200, body: { items: 'x' } }, 'Library does not answer'], [{ status: 404, body: {} }, 'This version of Library cannot do this yet'], [{ status: 403, body: { code: 'forbidden', title: 'Moderators only' } }, 'Moderators only']] as const) {
+      apps.spoil = () => spoil; const r = await b.go('/library/courses'); expect([text, r.body.includes(text)]).toEqual([text, true]); expect(r.statusCode).toBeGreaterThanOrEqual(400); apps.spoil = undefined; expect((await b.go('/library/courses')).statusCode).toBe(200);
     }
-    await app.close(); app = start(false); const c = await signedIn(MOD()); expect((await c.go('/library')).body).toContain('is not connected to the portal yet');
+    for (const [spoil, text] of [[{ status: 500 }, 'cannot show its review pages'], [{ status: 403 }, 'did not accept your sign-in'], [{ status: 200, text: '<h1>old</h1>' }, 'cannot show its review pages'], [{ status: 302, headers: { location: 'https://evil.example/' } }, 'There is nothing here']] as const) { apps.spoil = () => spoil as never; expect((await b.go('/moderate')).body).toContain(text); apps.spoil = undefined; }
+    await app.close(); app = start(false); const c = await signedIn(MOD()); for (const p of ['/moderate', '/library/courses']) expect((await c.go(p)).body).toContain('is not connected to the portal yet');
   });
   it('texts of students are only text, and an address leads only to where it says', async () => {
-    const b = await signedIn(ADMIN()), X = '"><script>alert(1)</script>'; Object.assign(apps.listings[0], { title: X, description: X, maker: X, source_url: 'javascript:alert(1)', path: '//evil.example/x' }); apps.reading[0].title = X; apps.courses[0].title = X; apps.rentals[0].label = X; apps.reports[0].detail = X; apps.files[0].title = X; apps.proposed[0].name = X;
+    const b = await signedIn(ADMIN()), X = '"><script>alert(1)</script>'; Object.assign(apps.listings[0], { title: X, description: X, maker: X, source_url: 'javascript:alert(1)', path: '//evil.example/x' }); apps.courses[0].title = X; apps.rentals[0].label = X; apps.reports[0].detail = X; apps.files[0].title = X; apps.proposed[0].name = X;
     for (const p of [...MODS, ...ADMINS]) { const h = (await b.go(p)).body; expect([p, h.includes('<script')]).toEqual([p, false]); expect(h).not.toContain('href="javascript:'); expect(h).not.toContain('evil.example'); }
   });
 });

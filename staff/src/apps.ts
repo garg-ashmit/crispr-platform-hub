@@ -5,11 +5,6 @@ import { ask, flag, maybe, many, num, obj, oneOf, str, time, type Raw } from './
 export interface Offering { programme: string; semester: number }
 export interface Course { code: string; title: string; aliases: string; credits: number | null; retired: boolean; offerings: Offering[]; papers: number; material: number; waiting: number }
 export interface Proposed { code: string; name: string; files: number; oldest: Date }
-export interface Library {
-  courses: { code: string; title: string; waiting: number; papers: number; oldest: Date; href: string }[];
-  reading: { id: string; title: string; course: string; pages: number; minutes: number; thumb: boolean }[];
-  undo: { id: string; title: string; effort: boolean; reason: string; until: Date }[]; links: number; proposed: number;
-}
 export interface PublishedFile { id: string; title: string; course: string; paper: boolean; exam: string | null; year: number; pages: number | null }
 export interface Change { at: Date; action: string; detail: Raw }
 
@@ -18,26 +13,11 @@ abstract class Side {
   protected call(method: 'GET' | 'POST' | 'PATCH', path: string, body?: unknown): Promise<Raw> { return ask(`${this.app.api}/v1/${path}`, method, { token: this.token, requestId: this.requestId, app: this.app.name, ...(body === undefined ? {} : { body }) }); }
   /** A path inside the app, nothing else. */
   protected href(path: unknown): string { const p = str(path, 'path'); const u = new URL(p, this.app.url); return /^\/(?![/\\])/.test(p) && u.origin === this.app.url ? u.toString() : this.app.url; }
-  protected raw(path: string): Promise<Response> { return fetch(`${this.app.api}/v1/${path}`, { redirect: 'error', signal: AbortSignal.timeout(5000), headers: { authorization: `Bearer ${this.token}`, 'x-request-id': this.requestId } }); }
 }
 
 const course = (x: Raw): Course => ({ code: str(x.code, 'code', 12), title: str(x.title, 'title'), aliases: str(x.aliases, 'aliases'), credits: maybe(x.credits, (v) => num(v, 'credits')), retired: flag(x.retired, 'retired'),
   offerings: many(x.offerings, 'offerings', 80, (o) => ({ programme: str(o.programme, 'programme', 8), semester: num(o.semester, 'semester') })), papers: num(x.papers, 'papers'), material: num(x.material, 'material'), waiting: num(x.waiting, 'waiting') });
 export class LibrarySide extends Side {
-  async overview(): Promise<Library> {
-    const x = await this.call('GET', 'moderation/library');
-    return {
-      courses: many(x.courses, 'courses', 500, (c) => ({ code: str(c.code, 'code', 40), title: str(c.title, 'title'), waiting: num(c.waiting, 'waiting'), papers: num(c.papers, 'papers'), oldest: time(c.oldest_at, 'oldest_at'), href: this.href(c.path) })),
-      reading: many(x.reading, 'reading', 200, (r) => ({ id: str(r.id, 'id', 64), title: str(r.title, 'title'), course: str(r.course, 'course', 40), pages: num(r.pages, 'pages'), minutes: num(r.minutes, 'minutes'), thumb: flag(r.thumb, 'thumb') })),
-      undo: many(x.undo, 'undo', 50, (u) => ({ id: str(u.id, 'id', 64), title: str(u.title, 'title'), effort: flag(u.effort, 'effort'), reason: str(u.reason ?? '', 'reason', 1000), until: time(u.until, 'until') })),
-      links: num(x.links, 'links'), proposed: num(x.proposed, 'proposed'),
-    };
-  }
-  get reviewUrl() { return this.href('/moderate'); }
-  async order(ids: string[]) { await this.call('POST', 'moderation/library/queue', { ids }); }
-  async remove(id: string, reason: string) { await this.call('POST', `moderation/library/queue/${id}/remove`, { reason }); }
-  async undo(id: string) { await this.call('POST', `moderation/library/queue/${id}/undo`); }
-  thumb(id: string) { return this.raw(`moderation/library/files/${id}/thumb`); }
   async courses(q: string, show: string): Promise<{ items: Course[]; proposed: Proposed[]; programmes: Record<string, string> }> {
     const x = await this.call('GET', `moderation/library/courses?${new URLSearchParams({ q, show })}`), p = obj(x.programmes, 'programmes');
     return { items: many(x.items, 'items', 500, course), proposed: many(x.proposed, 'proposed', 100, (c) => ({ code: str(c.code, 'code', 40), name: str(c.name, 'name'), files: num(c.files, 'files'), oldest: time(c.oldest, 'oldest') })),
@@ -66,7 +46,7 @@ export class RentalSide extends Side {
     return many((await this.call('GET', 'moderation/listings')).items, 'items', 100, (l) => ({ id: str(l.id, 'id', 64), game: l.kind === 'game', title: str(l.title, 'title'), maker: text(l.maker, 'maker'), description: text(l.description, 'description'), category: text(l.category, 'category'), players: text(l.players, 'players'),
       systems: text(l.systems, 'systems'), howTo: text(l.how_to_run, 'how_to_run'), source: text(l.source_url, 'source_url'), address: str(l.address, 'address'), files: many(l.files, 'files', 20, (f) => ({ name: str(f.name, 'name'), bytes: num(f.bytes, 'bytes') })), at: time(l.created_at, 'created_at'), href: this.href(l.path) }));
   }
-  async decide(id: string, ok: boolean, reason: string) { await this.call('POST', `moderation/listings/${id}`, { decision: ok ? 'approve' : 'refuse', ...(ok ? {} : { reason }) }); }
+  async takeDown(id: string, reason: string) { await this.call('POST', `moderation/listings/${id}`, { decision: 'take_down', reason }); }
   async running(f: { state?: string; owner?: string; backend?: string; problems?: string }): Promise<{ items: Rental[]; problems: number }> {
     const x = await this.call('GET', `admin/rentals?${new URLSearchParams(Object.entries(f).filter((e): e is [string, string] => !!e[1]))}`);
     return { problems: num(x.problems, 'problems'), items: many(x.items, 'items', 200, (r) => ({ id: str(r.id, 'id', 64), label: str(r.label, 'label'), backend: str(r.backend, 'backend', 40), plan: text(r.plan, 'plan'), state: str(r.state, 'state', 40), ownerSub: str(r.owner_sub, 'owner_sub', 64), owner: text(r.owner, 'owner'), locked: flag(r.locked, 'locked'),
