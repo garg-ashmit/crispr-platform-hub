@@ -11,7 +11,7 @@ found 'a text file that is not on the list (notes?)' "$(git ls-files -co --exclu
 found 'a file with secrets or data' "$(git ls-files -co --exclude-standard | grep -iE '(^|/)(notes/|\.env|id_[a-z0-9]+$|.*\.(pem|key|amqp|dump|tar|zip)$)' || true)"
 # examples (RFC 5737), this machine, private ranges used here as examples or defaults
 found 'an IP address' "$(text '\b[0-9]{1,3}(\.[0-9]{1,3}){3}\b' | grep -vE ':(127\.0\.0\.1|0\.0\.0\.0|192\.0\.2\.[0-9]+|198\.51\.100\.[0-9]+|203\.0\.113\.[0-9]+|10\.0\.0\.[0-9]+|10\.90\.[0-9]+\.[0-9]+)$' || true)"
-found 'a host' "$(text 'https?://[A-Za-z0-9.-]+' | grep -vE '://(localhost|127\.0\.0\.1|10\.0\.0\.[0-9]+|([a-z0-9-]+\.)*(localhost|example|example\.(org|com|test))|[a-z]+\.example|(www\.)?rabbitmq\.com|github\.com|x|a|10\.90\.[0-9.]+)\.?$' || true)"
+found 'a host' "$(text 'https?://[A-Za-z0-9.-]+' | grep -vE '://(localhost|127\.0\.0\.1|10\.0\.0\.[0-9]+|([a-z0-9-]+\.)*(localhost|example|example\.(org|com|test))|[a-z]+\.example|(www\.)?rabbitmq\.com|github\.com|www\.w3\.org|x|a|10\.90\.[0-9.]+)\.?$' || true)"
 found 'an e-mail address' "$(text '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z.]{2,}' | grep -vE '@(example\.(org|com|test|invalid)|users\.noreply\.github\.com)$' || true)"
 found 'a path of a computer' "$(text '/(home|Users)/[A-Za-z0-9._-]+' || true)"
 if git rev-parse -q --verify HEAD >/dev/null; then
