@@ -60,7 +60,7 @@ describe.skipIf(!DB)('staff app', () => {
       const b = await signedIn(person(['moderator'])), r = await b.go('/');
       expect(r.statusCode).toBe(200);
       expect(r.body.indexOf('Papers waiting')).toBeLessThan(r.body.indexOf('Player reports')); expect(r.body.indexOf('Player reports')).toBeLessThan(r.body.indexOf('Links waiting'));
-      expect(r.body).toContain('22 things wait'); expect(r.body).toContain('>3 days<'); expect(r.body).toContain('>1 day<'); expect(r.body).toContain('>5 hours<');
+      expect(r.body).toContain('22 items are waiting'); expect(r.body).toContain('>3 days<'); expect(r.body).toContain('>1 day<'); expect(r.body).toContain('>5 hours<');
       expect(r.body).toContain('href="https://library.example/moderate"'); expect(r.body).toContain('href="https://games.example/mod"');
       expect(r.body).toContain('>Moderator<'); expect(r.body).not.toContain('Rentals'); expect(rent.seen).toEqual([]);
     });

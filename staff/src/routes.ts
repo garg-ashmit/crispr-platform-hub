@@ -1,3 +1,4 @@
+import { docsPage } from './view.js';
 import { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Auth, Staff } from './auth.js';
@@ -218,6 +219,7 @@ export function staffPages(app: FastifyInstance, t: Tools): void {
   });
 
   // Admins: the buttons on the home page of Crispr One
+  page('/docs', false, '/docs', async (x) => html(x.reply, 200, docsPage(c, x.staff)));
   page('/apps', true, '/apps', async (x) => {
     try { return html(x.reply, 200, appsPage(c, x.staff, await x.one.apps(), renewed(x))); }
     catch (e) { if (e instanceof OneError && e.status === 404) return html(x.reply, 502, troublePage(c, x.staff, '/apps', 'This version of Crispr One cannot switch apps yet.')); throw e; }

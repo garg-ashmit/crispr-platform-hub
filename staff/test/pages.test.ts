@@ -35,6 +35,12 @@ describe.skipIf(!DB)('pages with the staff API of Crispr One', () => {
       for (const p of ['/accounts/a1', '/help/h1/reply', ...ADMIN_POSTS]) expect((await send(b, p, { x: '1' })).statusCode).toBe(303);
       expect(one.api.calls).toEqual([]);
     });
+    it('docs: for staff only, admins see one part more, the pictures are served', async () => {
+      expect((await new Browser(app).go('/docs')).statusCode).toBe(303);
+      const m = (await (await signedIn(MOD())).go('/docs')).body, a = (await (await signedIn(person(['admin']))).go('/docs')).body;
+      expect(m).toContain('System design'); expect(m).not.toContain('For admins'); expect(a).toContain('For admins');
+      for (const x of ['system.svg', 'release.svg']) { const r = await app.inject(`/assets/${x}`); expect([r.statusCode, r.headers['content-type']]).toEqual([200, 'image/svg+xml']); }
+    });
     it('moderator: the admins\' pages are 404 like any unknown address, are not in the menu, and Crispr One is not even asked', async () => {
       const b = await signedIn(MOD()), home = (await b.go('/')).body, csrf = form(home, '/logout').csrf!; one.api.calls = [];
       for (const x of ['/people', '/tokens', '/clubs', '/apps']) expect(home).not.toContain(`href="${x}"`);

@@ -9,7 +9,7 @@ import { messagePage, notFoundPage, waitingPage } from './view.js';
 import { askAll } from './waiting.js';
 import { staffPages } from './routes.js';
 
-const ASSETS: Record<string, string> = { 'app.css': 'text/css; charset=utf-8', 'logo.png': 'image/png', 'montserrat.woff2': 'font/woff2' };
+const ASSETS: Record<string, string> = { 'app.css': 'text/css; charset=utf-8', 'logo.png': 'image/png', 'logo-on-dark.png': 'image/png', 'system.svg': 'image/svg+xml', 'release.svg': 'image/svg+xml', 'montserrat.woff2': 'font/woff2' };
 
 export function buildApp(c: Config, pool: Pool, o: { log?: { write(line: string): void } | false } = {}): FastifyInstance {
   const app = Fastify({
