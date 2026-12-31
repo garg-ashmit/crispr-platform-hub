@@ -26,22 +26,23 @@ export interface List<T> { items: T[]; next: string | null }
 
 /** status 0: no usable answer. After a change that means: nobody knows whether it was done. */
 export class OneError extends Error {
-  constructor(readonly status: number, readonly code: string, readonly detail = '') { super(`${status || 'no answer'} ${code}`); }
+  /** app: who gave the answer; empty for Crispr One itself */
+  constructor(readonly status: number, readonly code: string, readonly detail = '', readonly app = '') { super(`${status || 'no answer'} ${code}`); }
   /** "unavailable" is a clear no of Crispr One itself, although it comes with 503. */
   get unknown() { return this.status === 0 || (this.status >= 500 && this.code !== 'unavailable'); }
 }
 
-type Raw = Record<string, unknown>;
-const bad = (what: string): never => { throw new OneError(0, `bad answer: ${what}`); };
-const obj = (v: unknown, w: string): Raw => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Raw) : bad(w));
-const str = (v: unknown, w: string, max = 300): string => (typeof v === 'string' && v.length <= max ? v : bad(w));
+export type Raw = Record<string, unknown>;
+export const bad = (what: string): never => { throw new OneError(0, `bad answer: ${what}`); };
+export const obj = (v: unknown, w: string): Raw => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Raw) : bad(w));
+export const str = (v: unknown, w: string, max = 300): string => (typeof v === 'string' && v.length <= max ? v : bad(w));
 const id = (v: unknown): string => (typeof v === 'string' && isId(v) ? v : bad('id'));
-const num = (v: unknown, w: string): number => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : bad(w));
-const flag = (v: unknown, w: string): boolean => (typeof v === 'boolean' ? v : bad(w));
-const time = (v: unknown, w: string): Date => (typeof v === 'string' && /^\d{4}-\d\d-\d\dT[\d:.]+(Z|[+-]\d\d:\d\d)$/.test(v) && !Number.isNaN(Date.parse(v)) ? new Date(v) : bad(w));
-const oneOf = <T extends string>(v: unknown, all: readonly T[], w: string): T => (all.includes(v as T) ? (v as T) : bad(w));
-const many = <T>(v: unknown, w: string, max: number, f: (x: Raw) => T): T[] => (Array.isArray(v) && v.length <= max ? v.map((x) => f(obj(x, w))) : bad(w));
-const maybe = <T>(v: unknown, f: (x: unknown) => T): T | null => (v === null || v === undefined ? null : f(v));
+export const num = (v: unknown, w: string): number => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : bad(w));
+export const flag = (v: unknown, w: string): boolean => (typeof v === 'boolean' ? v : bad(w));
+export const time = (v: unknown, w: string): Date => (typeof v === 'string' && /^\d{4}-\d\d-\d\dT[\d:.]+(Z|[+-]\d\d:\d\d)$/.test(v) && !Number.isNaN(Date.parse(v)) ? new Date(v) : bad(w));
+export const oneOf = <T extends string>(v: unknown, all: readonly T[], w: string): T => (all.includes(v as T) ? (v as T) : bad(w));
+export const many = <T>(v: unknown, w: string, max: number, f: (x: Raw) => T): T[] => (Array.isArray(v) && v.length <= max ? v.map((x) => f(obj(x, w))) : bad(w));
+export const maybe = <T>(v: unknown, f: (x: unknown) => T): T | null => (v === null || v === undefined ? null : f(v));
 
 export const isId = (v: string) => /^[\w-]{1,64}$/.test(v);
 export const TYPES = ['bug', 'feature', 'feedback'] as const, STATES = ['open', 'working', 'done'] as const, CATEGORIES = ['student', 'teacher', 'club'] as const, ACTIONS = ['give', 'take', 'freeze', 'unfreeze'] as const, APP_STATES = ['on', 'soon'] as const;
@@ -49,36 +50,40 @@ export const TYPES = ['bug', 'feature', 'feedback'] as const, STATES = ['open', 
 const person = (x: Raw): Person => ({ id: id(x.id), rollNo: maybe(x.roll_no, (v) => str(v, 'roll_no', 40)), realName: str(x.real_name ?? '', 'real_name'), displayName: str(x.display_name ?? '', 'display_name'), email: str(x.email, 'email') });
 const helpHead = (x: Raw) => ({ id: id(x.id), type: oneOf(x.type, TYPES, 'type'), app: str(x.app_name ?? x.app, 'app', 60), status: oneOf(x.status, STATES, 'status'), adminsOnly: flag(x.admins_only, 'admins_only'), createdAt: time(x.created_at, 'created_at'), from: person(obj(x.from, 'from')) });
 
-const MAX_BYTES = 512 * 1024;
-const problem = (status: number, text: string): OneError => {
+const MAX_BYTES = 1024 * 1024;
+const problem = (status: number, text: string, app = ''): OneError => {
   let v: unknown; try { v = JSON.parse(text); } catch { /* no reason given */ }
   const p = (v && typeof v === 'object' ? v : {}) as Raw;
-  return new OneError(status, typeof p.code === 'string' && /^[a-z_]{1,40}$/.test(p.code) ? p.code : 'refused', typeof p.detail === 'string' ? p.detail.slice(0, 300) : '');
+  return new OneError(status, typeof p.code === 'string' && /^[a-z_]{1,40}$/.test(p.code) ? p.code : 'refused', [p.title, p.detail].filter((x): x is string => typeof x === 'string' && (!!app || x === p.detail)).join('. ').replace(/\.\. /g, '. ').slice(0, 300), app);
 };
+
+/** One question to an app, with the token of the person who clicked. The answer is read whole, never longer than MAX_BYTES, and never from another address. */
+export async function ask(url: string, method: 'GET' | 'POST' | 'PATCH', o: { token: string; requestId: string; body?: unknown; key?: string; app?: string }): Promise<Raw> {
+  let status: number, text: string;
+  try {
+    const res = await fetch(url, {
+      method, redirect: 'error', signal: AbortSignal.timeout(method === 'GET' ? 5000 : 10_000),
+      headers: { authorization: `Bearer ${o.token}`, accept: 'application/json', 'x-request-id': o.requestId, ...(method === 'GET' ? {} : { 'content-type': 'application/json' }), ...(o.key ? { 'idempotency-key': o.key } : {}) },
+      ...(method === 'GET' ? {} : { body: JSON.stringify(o.body ?? {}) }),
+    });
+    status = res.status;
+    let n = 0; const parts: Uint8Array[] = [];
+    for await (const p of res.body ?? []) { n += p.length; if (n > MAX_BYTES) throw new Error('answer too long'); parts.push(p); }
+    text = Buffer.concat(parts).toString('utf8');
+  } catch (e) {
+    const err = e as Error & { cause?: { code?: string } };
+    throw new OneError(0, err.name === 'TimeoutError' ? 'timeout' : (err.cause?.code ?? err.message).slice(0, 80), '', o.app);
+  }
+  if (status < 200 || status > 299) throw problem(status, text, o.app);
+  let v: unknown; try { v = text ? JSON.parse(text) : {}; } catch { v = undefined; }
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new OneError(0, 'not JSON', '', o.app);
+  return v as Raw;
+}
 
 export class One {
   constructor(private base: string, private token: string, private requestId: string) {}
 
-  private async call(method: 'GET' | 'POST', path: string, o: { body?: unknown; key?: string } = {}): Promise<Raw> {
-    let status: number, text: string;
-    try {
-      const res = await fetch(`${this.base}/v1/staff/${path}`, {
-        method, redirect: 'error', signal: AbortSignal.timeout(method === 'GET' ? 5000 : 10_000),
-        headers: { authorization: `Bearer ${this.token}`, accept: 'application/json', 'x-request-id': this.requestId, ...(method === 'POST' ? { 'content-type': 'application/json' } : {}), ...(o.key ? { 'idempotency-key': o.key } : {}) },
-        ...(method === 'POST' ? { body: JSON.stringify(o.body ?? {}) } : {}),
-      });
-      status = res.status;
-      let n = 0; const parts: Uint8Array[] = [];
-      for await (const p of res.body ?? []) { n += p.length; if (n > MAX_BYTES) throw new Error('answer too long'); parts.push(p); }
-      text = Buffer.concat(parts).toString('utf8');
-    } catch (e) {
-      const err = e as Error & { cause?: { code?: string } };
-      throw new OneError(0, err.name === 'TimeoutError' ? 'timeout' : (err.cause?.code ?? err.message).slice(0, 80));
-    }
-    if (status < 200 || status > 299) throw problem(status, text);
-    let v: unknown; try { v = text ? JSON.parse(text) : {}; } catch { v = undefined; }
-    return obj(v, 'not JSON');
-  }
+  private call(method: 'GET' | 'POST', path: string, o: { body?: unknown; key?: string } = {}): Promise<Raw> { return ask(`${this.base}/v1/staff/${path}`, method, { ...o, token: this.token, requestId: this.requestId }); }
   private async list<T>(path: string, f: (x: Raw) => T): Promise<List<T> & { raw: Raw }> {
     const v = await this.call('GET', path);
     return { items: many(v.items, 'items', 200, f), next: maybe(v.next_cursor, (c) => str(c, 'next_cursor')), raw: v };

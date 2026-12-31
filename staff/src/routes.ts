@@ -1,3 +1,4 @@
+import { appPages } from './app-routes.js';
 import { docsPage } from './view.js';
 import { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -18,8 +19,8 @@ export interface Tools {
   signIn(reply: FastifyReply, o: { mustLogin?: boolean; back?: string; renew?: { sub: string; until: Date } }): Promise<FastifyReply>;
   ended(reply: FastifyReply): FastifyReply;
 }
-interface Ctx { req: FastifyRequest; reply: FastifyReply; staff: Staff; one: One; q: Fields; id: string; note: Note | undefined; draft: Fields | undefined; say(note: Note, to: string): FastifyReply }
-interface Post extends Ctx { f: Fields; key: string }
+export interface Ctx { req: FastifyRequest; reply: FastifyReply; staff: Staff; one: One; q: Fields; id: string; note: Note | undefined; draft: Fields | undefined; say(note: Note, to: string): FastifyReply }
+export interface Post extends Ctx { f: Fields; key: string }
 
 const RENEWED = 'Your sign-in was renewed in between. Nothing was sent yet: please look at it and send it again.';
 const UNSURE = 'Crispr One gave no answer, so we do not know whether it was done. Sending it again is safe: it is never done twice.';
@@ -34,7 +35,7 @@ const TEXT: Record<string, string> = {
   no_address: 'This app has no address in the settings of Crispr One yet, so it cannot be switched on.',
 };
 /** Why it was not done, for the person: our own words for the codes we know, otherwise the words of Crispr One (they say what was wrong with a request). */
-const why = (e: OneError): string => (Object.hasOwn(TEXT, e.code) ? TEXT[e.code]! : e.unknown ? UNSURE : e.detail || (e.code === 'invalid_request' ? 'Something in the form is not right. Please check it.' : e.status === 403 ? 'You do not have the right to do this.' : e.status === 404 ? TEXT.not_found! : e.status === 429 ? TEXT.rate_limited! : 'It was not done, and Crispr One gave no reason.'));
+const why = (e: OneError): string => (!e.app && Object.hasOwn(TEXT, e.code) ? TEXT[e.code]! : e.unknown ? (e.app ? `${e.app} gave no answer, so it is not known whether it was done. Please check before you send it again.` : UNSURE) : e.code === 'fresh_sign_in_required' ? 'Crispr One does not confirm yet that your second factor is new. Nothing was changed.' : e.detail || (e.code === 'invalid_request' ? 'Something in the form is not right. Please check it.' : e.status === 403 ? 'You do not have the right to do this.' : e.status === 404 ? TEXT.not_found! : e.status === 429 ? TEXT.rate_limited! : `It was not done, and ${e.app || 'Crispr One'} gave no reason.`));
 const refused = (e: unknown): OneError => { if (e instanceof OneError && e.status !== 401) return e; throw e; };
 /** The same key again only when nobody knows how it ended; after a clear "no" it is a new try. */
 const again = (e: OneError, key: string) => (e.unknown ? { key } : {});
@@ -84,7 +85,9 @@ export function staffPages(app: FastifyInstance, t: Tools): void {
   /** 401: the token is of no use. 403 on a page: the role is gone. Otherwise the person learns that it does not work now. */
   const trouble = async (e: unknown, req: FastifyRequest, reply: FastifyReply, sid: string, staff: Staff, at: string) => {
     if (!(e instanceof OneError)) throw e;
-    req.log.warn({ status: e.status, code: e.code }, 'Crispr One gave no usable answer');
+    req.log.warn({ status: e.status, code: e.code, ...(e.app ? { app: e.app } : {}) }, e.app ? 'an app gave no usable answer' : 'Crispr One gave no usable answer');
+    // The session belongs to Crispr One. What another app thinks of it never ends it.
+    if (e.app) return html(reply, e.unknown || e.status === 401 || (e.status === 404 && req.method === 'GET') ? 502 : e.status, troublePage(c, staff, at, e.status === 401 ? `${e.app} did not accept your sign-in. Sign out and in again; if it stays, tell the admins.` : e.unknown && req.method === 'GET' ? `${e.app} does not answer. Please try again in a moment.` : e.status === 404 && req.method === 'GET' ? `This version of ${e.app} cannot do this yet.` : why(e)));
     if (e.status === 401) { await auth.drop(sid); return t.ended(reply); }
     if (e.status === 403 && req.method === 'GET') { await auth.drop(sid); return t.notFound(reply.header('set-cookie', t.cookie(t.noteCookie, '', 0))); }
     if (e.status === 404) return t.notFound(reply);
@@ -115,7 +118,15 @@ export function staffPages(app: FastifyInstance, t: Tools): void {
       const done = await f({ ...(await context(req, reply, sid!, found.staff, undefined)), f: v, key: v.key! });
       req.log.info({ sub: found.staff.sub, what, ...(id ? { id } : {}), status: reply.statusCode }, 'asked Crispr One');
       return done;
-    } catch (e) { return trouble(e, req, reply, sid!, found.staff, draft(id, v)); }
+    } catch (e) {
+      // Some changes need a second factor of the last minutes: sign in again, and the form comes back as it was. Only once, or it would go round in circles.
+      if (e instanceof OneError && e.code === 'fresh_sign_in_required' && !v.again) {
+        const { csrf: _1, key: _2, code: _3, ...kept } = v, back = draft(id, v);
+        await auth.keepDraft(sid!, { path: back.split('?')[0]!, fields: { ...kept, id: kept.id ?? id, again: '1' } });
+        return t.signIn(reply, { mustLogin: true, back });
+      }
+      return trouble(e, req, reply, sid!, found.staff, draft(id, v));
+    }
   });
   const renewed = (x: Ctx): Note | undefined => (x.draft ? { text: RENEWED, bad: true } : x.note);
 
@@ -229,4 +240,8 @@ export function staffPages(app: FastifyInstance, t: Tools): void {
     try { await x.one.setApp(x.id, state, x.key); } catch (e) { return x.say({ text: why(refused(e)), bad: true }, '/apps'); }
     return x.say({ text: `${x.f.name?.slice(0, 100) || 'The app'} is now: ${APP_STATE[state]}.` }, '/apps');
   });
+
+  // What the "no" of an app means for the page. A new sign-in is not a "no": it goes up to change().
+  const no = (e: unknown): Note => { const x = refused(e); if (x.code === 'fresh_sign_in_required') throw x; return { text: why(x), bad: true }; };
+  appPages({ c, html, notFound: (r) => t.notFound(r), page, change, no });
 }

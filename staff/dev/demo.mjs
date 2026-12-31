@@ -6,6 +6,7 @@ import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import pg from 'pg';
 import { buildApp } from '../dist/app.js';
 import { loadConfig } from '../dist/config.js';
+import { appsStub } from './apps-stub.mjs';
 import { oneStub } from './one-stub.mjs';
 
 // DEMO_HOST: an address of this computer, to try it on a phone in the same private network. Everybody who reaches it gets in, so never a public one.
@@ -32,17 +33,19 @@ createServer(async (q, r) => {
     const code = new URLSearchParams(b).get('code'), c = codes.get(code); codes.delete(code);
     if (!c) return json(r, { error: 'invalid_grant' }, 400);
     const sub = randomUUID();
-    return json(r, { id_token: await sign({ nonce: c.nonce, name: 'Demo Person', auth_time: Math.floor(Date.now() / 1000) }, 'staff-hub', sub), access_token: await sign({ name: 'Demo Person', roles: [c.role], ...(c.mfa ? { acr: 'urn:crisper:mfa' } : {}) }, 'urn:crisper:api', sub) });
+    return json(r, { id_token: await sign({ nonce: c.nonce, name: 'Demo Person', auth_time: Math.floor(Date.now() / 1000) }, 'staff-hub', sub), access_token: await sign({ name: 'Demo Person', auth_time: Math.floor(Date.now() / 1000), roles: [c.role], ...(c.mfa ? { acr: 'urn:crisper:mfa' } : {}) }, 'urn:crisper:api', sub) });
   }
   json(r, {}, 404);
 }).listen(18080, LISTEN);
 
 /** An app with fixed numbers; no items: it never answers. */
 const app = (id, items) => new Promise((ok) => { const s = createServer((_q, r) => { if (items) json(r, { app: id, items: items.map(([label, waiting, minutes]) => ({ kind: 'demo', label, waiting, oldest_at: waiting ? new Date(Date.now() - minutes * 60_000).toISOString() : null, path: '/moderate' })) }); }).listen(0, '127.0.0.1', () => ok(`http://127.0.0.1:${s.address().port}`)); });
+const apps = appsStub(), real = (id) => new Promise((ok) => { const s = createServer(apps.handler(id, who)).listen(0, '127.0.0.1', () => ok(`http://127.0.0.1:${s.address().port}`)); });
 const APPS = JSON.stringify([
-  { id: 'content-portal', name: 'Content Portal', url: 'http://localhost:18100', api: await app('content-portal', [['Papers waiting', 12, 4400], ['Links waiting', 3, 300]]) },
+  { id: 'content-portal', name: 'Library', url: 'http://localhost:18100', api: await real('content-portal') },
+  { id: 'rental-service', name: 'Rentals', url: 'http://localhost:18400', api: await real('rental-service') },
   { id: 'game-lobbies', name: 'Game Lobbies', url: 'http://localhost:18500', api: await app('game-lobbies', [['Player reports', 2, 1500]]) },
-  { id: 'rental-service', name: 'Rentals', url: 'http://localhost:18400', api: await app('rental-service'), admins_only: true }]);
+  { id: 'authbahn', name: 'AuthBahn', url: 'http://localhost:18990', api: await app('authbahn') }]);
 const DATABASE_URL = process.env.DATABASE_URL ?? 'postgres://staff_app:test@127.0.0.1:55462/staff';
 // The app itself refuses a stand-in login anywhere but on localhost; only this demo sets another address afterwards.
 const staff = buildApp({ ...loadConfig({ DATABASE_URL, SESSION_SECRET: process.env.SESSION_SECRET ?? randomUUID() + randomUUID(), OIDC_ISSUER: ISS, APPS, LOG_LEVEL: 'warn', CREATED_BY: process.env.CREATED_BY, REPO_URL: process.env.REPO_URL ?? 'https://github.com/' }), publicUrl: APP }, new pg.Pool({ connectionString: DATABASE_URL }));

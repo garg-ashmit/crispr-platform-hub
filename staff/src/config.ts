@@ -56,6 +56,9 @@ function whole(env: NodeJS.ProcessEnv, k: string, d: number, min: number, max: n
 }
 
 /** APPS='[{"id":"content-portal","name":"Content Portal","url":"https://library.example","api":"http://10.0.0.1:18100"}, {..., "admins_only":true}]' */
+/** What of other apps is decided on pages of this one. */
+const OWN: Record<string, Record<string, string>> = { 'content-portal': { uploads: '/library', links: '/library' }, 'rental-service': { listings: '/rentals', problems: '/rentals/running?problems=1' } };
+
 export function parseApps(raw: string | undefined): StaffApp[] {
   if (!raw) return [];
   let v: unknown;
@@ -66,7 +69,7 @@ export function parseApps(raw: string | undefined): StaffApp[] {
     if (typeof id !== 'string' || !/^[a-z0-9-]{1,40}$/.test(id)) throw new Error(`APPS[${i}].id must be a short name in small letters`);
     if (typeof name !== 'string' || !name.trim() || name.length > 40) throw new Error(`APPS[${i}].name is missing or too long`);
     if (a.admins_only !== undefined && typeof a.admins_only !== 'boolean') throw new Error(`APPS[${i}].admins_only must be true or false`);
-    return { id, name: name.trim(), url: base(a.url, `APPS[${i}].url`), api: base(a.api, `APPS[${i}].api`), adminsOnly: a.admins_only === true };
+    return { id, name: name.trim(), url: base(a.url, `APPS[${i}].url`), api: base(a.api, `APPS[${i}].api`), adminsOnly: a.admins_only === true, ...(OWN[id] ? { own: OWN[id] } : {}) };
   });
   if (new Set(apps.map((a) => a.id)).size !== apps.length) throw new Error('APPS names an app twice');
   return apps;

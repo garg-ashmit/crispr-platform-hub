@@ -9,34 +9,34 @@ import { age } from './waiting.js';
 export interface Note { text: string; bad?: boolean }
 export type Fields = Record<string, string>;
 
-const n = (v: number) => new Intl.NumberFormat('en-GB').format(v);
-const count = (v: number, one: string, more = `${one}s`) => `${n(v)} ${v === 1 ? one : more}`;
-const note = (m?: Note) => (m ? `<div class="card note${m.bad ? ' off' : ''}" role="${m.bad ? 'alert' : 'status'}"><p>${esc(m.text)}</p></div>` : '');
+export const n = (v: number) => new Intl.NumberFormat('en-GB').format(v);
+export const count = (v: number, one: string, more = `${one}s`) => `${n(v)} ${v === 1 ? one : more}`;
+export const note = (m?: Note) => (m ? `<div class="card note${m.bad ? ' off' : ''}" role="${m.bad ? 'alert' : 'status'}"><p>${esc(m.text)}</p></div>` : '');
 /** csrf: the hidden word of the session. key: the same form sent twice is done once. */
-const hidden = (s: Staff, more: Fields = {}, key: string = randomUUID()) => Object.entries({ csrf: s.csrf, key, ...more }).map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join('');
+export const hidden = (s: Staff, more: Fields = {}, key: string = randomUUID()) => Object.entries({ csrf: s.csrf, key, ...more }).map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join('');
 const codeField = (id: string) => `<label for="${id}">Code from your authenticator app</label><input id="${id}" name="code" class="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" required>`;
 const name = (p: Person) => esc(p.realName || p.displayName || p.email);
 const also = (p: Person) => (p.displayName && p.realName && p.displayName !== p.realName ? ` <span class="muted">shown as ${esc(p.displayName)}</span>` : '');
 const who = (p: Person) => `<p class="strong">${name(p)}${also(p)}</p><p class="small muted">${p.rollNo ? `${esc(p.rollNo.toUpperCase())}, ` : ''}${esc(p.email)}</p>`;
-const when = (c: Config, d: Date) => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: c.timeZone }).format(d);
-const empty = (text: string) => `<div class="card"><p class="strong">${text}</p></div>`;
+export const when = (c: Config, d: Date) => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: c.timeZone }).format(d);
+export const empty = (text: string) => `<div class="card"><p class="strong">${text}</p></div>`;
 const more = (path: string, q: Record<string, string | undefined>, next: string | null) => (next ? `<p><a class="btn ghost" href="${esc(path + query({ ...q, cursor: next }))}">Show more</a></p>` : '');
-const tabs = (label: string, all: [href: string, text: string, on: boolean][]) => `<nav class="tabs" aria-label="${label}">${all.map(([href, text, on]) => `<a href="${esc(href)}"${on ? ' class="on" aria-current="true"' : ''}>${text}</a>`).join('')}</nav>`;
-const options = (all: [value: string, text: string][], now: string | undefined) => all.map(([v, t]) => `<option value="${esc(v)}"${v === (now ?? '') ? ' selected' : ''}>${esc(t)}</option>`).join('');
+export const tabs = (label: string, all: [href: string, text: string, on: boolean][]) => `<nav class="tabs" aria-label="${label}">${all.map(([href, text, on]) => `<a href="${esc(href)}"${on ? ' class="on" aria-current="true"' : ''}>${text}</a>`).join('')}</nav>`;
+export const options = (all: [value: string, text: string][], now: string | undefined) => all.map(([v, t]) => `<option value="${esc(v)}"${v === (now ?? '') ? ' selected' : ''}>${esc(t)}</option>`).join('');
 
 export const CATEGORY = { teacher: 'Teacher', club: 'Club', student: 'Student' } as const;
 const TYPE = { bug: 'Bug', feature: 'Feature', feedback: 'Feedback' } as const, STATUS = { open: 'Open', working: 'Working', done: 'Done' } as const;
 
 export function accountsPage(c: Config, s: Staff, decided: boolean, l: List<Account>, m?: Note): string {
   const now = new Date();
-  return frame(c, 'Accounts', `<h1>Accounts waiting</h1><p class="muted lead">These college addresses have a name instead of a roll number. Until you decide, the person works as a student. They get a notice about your decision.</p>${note(m)}
+  return frame(c, 'Accounts', `<h1>Accounts waiting</h1><p class="muted lead">These college addresses have a name instead of a roll number: teachers, clubs, or students who hold an office, such as the general secretary. Until you decide, the person works as a student. They get a notice about your decision.</p>${note(m)}
 ${tabs('Which accounts', [['/accounts', 'Waiting', !decided], ['/accounts?state=decided', 'Decided', decided]])}
 ${l.items.length ? `<div class="card list">${l.items.map((a) => `
 <section class="row" aria-label="${name(a)}"><div class="grow">${who(a)}<p class="small muted">${a.decided ? `${CATEGORY[a.decided.category]}, decided by ${esc(a.decided.by)}, ${esc(when(c, a.decided.at))}` : `First sign-in ${esc(ago(a.createdAt, now))}`}</p></div>
 <form class="choice" method="post" action="/accounts/${a.id}">${hidden(s, { name: a.realName || a.email, ...(decided ? { state: 'decided' } : {}) })}${(Object.keys(CATEGORY) as (keyof typeof CATEGORY)[]).filter((k) => k !== a.decided?.category).map((k) => `<button class="btn ghost" name="category" value="${k}">${CATEGORY[k]}</button>`).join('')}</form></section>`).join('')}</div>${more('/accounts', { state: decided ? 'decided' : undefined }, l.next)}`
     : empty(decided ? 'No decisions in the last 30 days.' : 'No account waits for a decision.')}`, s, '/accounts');
 }
-const ago = (d: Date, now: Date) => { const a = age(d, now); return a === 'just now' ? a : `${a} ago`; };
+export const ago = (d: Date, now: Date) => { const a = age(d, now); return a === 'just now' ? a : `${a} ago`; };
 
 export function helpPage(c: Config, s: Staff, f: { status: HelpStatus; type?: string; app?: string }, l: List<HelpRow> & { apps: { id: string; name: string }[] }, m?: Note): string {
   const now = new Date(), { status, type, app } = f;

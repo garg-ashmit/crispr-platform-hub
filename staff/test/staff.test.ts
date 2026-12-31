@@ -62,7 +62,7 @@ describe.skipIf(!DB)('staff app', () => {
       expect(r.body.indexOf('Papers waiting')).toBeLessThan(r.body.indexOf('Player reports')); expect(r.body.indexOf('Player reports')).toBeLessThan(r.body.indexOf('Links waiting'));
       expect(r.body).toContain('22 items are waiting'); expect(r.body).toContain('>3 days<'); expect(r.body).toContain('>1 day<'); expect(r.body).toContain('>5 hours<');
       expect(r.body).toContain('href="https://library.example/moderate"'); expect(r.body).toContain('href="https://games.example/mod"');
-      expect(r.body).toContain('>Moderator<'); expect(r.body).not.toContain('Rentals'); expect(rent.seen).toEqual([]);
+      expect(r.body).toContain('>Moderator<'); expect(r.body).not.toContain('Rentals with a problem'); expect(rent.seen).toEqual([]);
     });
     it('admin: the admins\' app too, also with both roles; 0 stands below, not in the list', async () => {
       for (const roles of [['admin'], ['student', 'moderator', 'admin']]) {

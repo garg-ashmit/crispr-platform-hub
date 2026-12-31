@@ -24,10 +24,10 @@ export async function issuer() {
   const keys = await generateKeyPair('ES256', { extractable: true }), other = await generateKeyPair('ES256');
   const jwk = { ...(await exportJWK(keys.publicKey)), kid: 'k', alg: 'ES256', use: 'sig' };
   const codes = new Map<string, { who: Person; q: URLSearchParams }>();
-  const o = { down: false, api: oneStub(), spoil: {} as { idAud?: string; accessAud?: string; accessSub?: string; accessIss?: string; accessSeconds?: number; badKey?: boolean; nonce?: string; authTime?: number; noAccess?: boolean }, url: '', sessions: [] as string[] };
+  const o = { down: false, api: oneStub(), spoil: {} as { idAud?: string; accessAud?: string; accessSub?: string; accessIss?: string; accessSeconds?: number; badKey?: boolean; nonce?: string; authTime?: number; noAccess?: boolean }, accessExtra: {} as Record<string, unknown>, url: '', sessions: [] as string[] };
   const sign = (claims: Record<string, unknown>, aud: string, sub: string, seconds: number, iss = o.url) =>
     new SignJWT(claims).setProtectedHeader({ alg: 'ES256', kid: 'k' }).setIssuer(iss).setAudience(aud).setSubject(sub).setIssuedAt().setExpirationTime(Math.floor(Date.now() / 1000) + seconds).sign(o.spoil.badKey ? other.privateKey : keys.privateKey);
-  const token = (who: Person, seconds = 600) => sign({ name: who.name, roles: who.roles, email: 'secret@example.test', ...(who.acr ? { acr: who.acr } : {}) }, o.spoil.accessAud ?? 'urn:crisper:api', o.spoil.accessSub ?? who.sub, o.spoil.accessSeconds ?? seconds, o.spoil.accessIss);
+  const token = (who: Person, seconds = 600) => sign({ name: who.name, roles: who.roles, email: 'secret@example.test', ...(who.acr ? { acr: who.acr } : {}), ...o.accessExtra }, o.spoil.accessAud ?? 'urn:crisper:api', o.spoil.accessSub ?? who.sub, o.spoil.accessSeconds ?? seconds, o.spoil.accessIss);
   const srv = await listen(async (q, r) => {
     if (o.down) { q.socket.destroy(); return; }
     const json = (v: unknown, s = 200) => { r.statusCode = s; r.setHeader('content-type', 'application/json'); r.end(JSON.stringify(v)); };
