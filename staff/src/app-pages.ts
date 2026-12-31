@@ -64,7 +64,7 @@ ${l.length ? `<div class="card list">${l.map((x) => `<div class="row"><div class
 }
 
 // ---------------------------------------------------------------------------------------------------------------- Rentals
-const RENT: [string, string, boolean][] = [['/rentals', 'Listings', false], ['/rentals/running', 'Rentals', true], ['/rentals/reports', 'Abuse reports', true], ['/rentals/plans', 'Plans and limits', true], ['/rentals/switches', 'Switches', true]];
+const RENT: [string, string, boolean][] = [['/rentals', 'Listings', false], ['/rentals/switches', 'Open or pause', true], ['/rentals/running', 'Rentals', true], ['/rentals/reports', 'Abuse reports', true], ['/rentals/plans', 'Plans and limits', true]];
 const rentTabs = (s: Staff, at: string) => (s.admin ? tabs('Rentals', RENT.map(([h, t]): [string, string, boolean] => [h, t, h === at])) : '');
 const BACKEND: Record<string, string> = { hosting: 'Hosting', 'linux-instances': 'Linux Playground', 'game-lobbies': 'Game Lobbies' };
 const reason = (o: Extra, id: string, label = 'Reason, it goes into the log') => `<label class="fl">${label}<input name="reason" minlength="3" maxlength="300" required value="${o.draft?.id === id ? esc(o.draft.reason ?? '') : ''}"></label>`;
@@ -112,9 +112,9 @@ ${more('Change', `<form class="fields" method="post" action="/rentals/plans/${es
 
 export function switchesPage(c: Config, s: Staff, l: Switch[], o: Extra): string {
   const turn = (x: Switch, what: 'pause' | 'stop', label: string, words: string) => more(label, `<form class="fields" method="post" action="/rentals/switches/${x.scope === '*' ? 'all' : esc(x.scope)}">${hidden(s, { what, ...keep(o) })}<p class="small">${words}</p>${reason(o, x.scope === '*' ? 'all' : x.scope, 'Reason, members see it')}<button class="btn danger small">${label}</button></form>`, { open: o.draft?.what === what && o.draft.id === (x.scope === '*' ? 'all' : x.scope) });
-  return frame(c, 'Switches', `<h1>Switches</h1><p class="muted lead">For maintenance and emergencies. Pausing stops new rentals; what runs continues.</p>${rentTabs(s, '/rentals/switches')}${note(o.note)}
+  return frame(c, 'Open or pause', `<h1>Open or pause</h1><p class="muted lead">For maintenance and emergencies. Pausing stops new rentals; what runs continues.</p>${rentTabs(s, '/rentals/switches')}${note(o.note)}
 <div class="card list">${l.map((x) => `<section class="row" aria-label="${esc(x.name)}"><div class="grow"><p class="strong">${esc(x.name)} <span class="tag${x.paused ? ' dark' : ''}">${x.paused ? 'Paused' : 'Open'}</span></p>${x.paused ? `<p class="small muted">${esc(x.reason)}${x.since ? `, since ${esc(when(c, x.since))}` : ''}${x.allowed ? `. ${count(x.allowed, 'person', 'people')} may rent anyway` : ''}</p>` : ''}</div>
-<div class="choice">${x.paused ? `<form method="post" action="/rentals/switches/${x.scope === '*' ? 'all' : esc(x.scope)}">${hidden(s, { what: 'open', ...keep(o) })}<button class="btn">Open again</button></form>` : turn(x, 'pause', 'Pause', 'Nobody can start a new rental here.')}${turn(x, 'stop', 'Stop everything', 'All running rentals here are stopped at once. Their data is kept.')}</div></section>`).join('')}</div>`, s, '/rentals');
+<div class="choice">${x.paused ? `<form method="post" action="/rentals/switches/${x.scope === '*' ? 'all' : esc(x.scope)}">${hidden(s, { what: 'open', ...keep(o) })}<button class="btn">Open</button></form>` : turn(x, 'pause', 'Pause', 'Nobody can start a new rental here.')}${turn(x, 'stop', 'Stop everything', 'All running rentals here are stopped at once. Their data is kept.')}</div></section>`).join('')}</div>`, s, '/rentals');
 }
 
 // ---------------------------------------------------------------------------------------------------------------- AuthBahn
