@@ -35,7 +35,8 @@ export class LibrarySide extends Side {
 }
 
 export interface Listing { id: string; game: boolean; title: string; maker: string; description: string; category: string; players: string; systems: string; howTo: string; source: string; address: string; files: { name: string; bytes: number }[]; at: Date; href: string }
-export interface Rental { id: string; label: string; backend: string; plan: string; state: string; ownerSub: string; owner: string; locked: boolean; at: Date; why: string; problem: { text: string; since: Date } | null; can: string[] }
+export interface Rental { id: string; label: string; backend: string; plan: string; state: string; ownerSub: string; owner: string; locked: boolean; at: Date; why: string; problem: { text: string; since: Date } | null; restricted: { kind: string; since: Date; facts: Raw } | null; can: string[] }
+export interface BlockedPerson { ownerSub: string; reason: string; blockedBy: string; at: Date }
 export interface Report { id: string; category: string; target: string; detail: string; at: Date; resolution: string; rental: { id: string; label: string; state: string } | null }
 export interface Plan { slug: string; backend: string; name: string; active: boolean; tokens: number; hours: number | null; cpu: number; memory: number; storage: number; database: number }
 export interface Settings { plans: Plan[]; services: { backend: string; places: number | null; paidOnly: number }[]; limits: Record<string, number> }
@@ -50,8 +51,13 @@ export class RentalSide extends Side {
   async running(f: { state?: string; owner?: string; backend?: string; problems?: string }): Promise<{ items: Rental[]; problems: number }> {
     const x = await this.call('GET', `admin/rentals?${new URLSearchParams(Object.entries(f).filter((e): e is [string, string] => !!e[1]))}`);
     return { problems: num(x.problems, 'problems'), items: many(x.items, 'items', 200, (r) => ({ id: str(r.id, 'id', 64), label: str(r.label, 'label'), backend: str(r.backend, 'backend', 40), plan: text(r.plan, 'plan'), state: str(r.state, 'state', 40), ownerSub: str(r.owner_sub, 'owner_sub', 64), owner: text(r.owner, 'owner'), locked: flag(r.locked, 'locked'),
-      at: time(r.created_at, 'created_at'), why: text(r.why_stopped, 'why_stopped'), problem: maybe(r.problem, (p) => { const o = obj(p, 'problem'); return { text: str(o.text, 'problem'), since: time(o.since, 'since') }; }), can: Array.isArray(r.can) ? r.can.map((c) => oneOf(c, ['stop', 'unlock', 'delete'] as const, 'can')) : [] })) };
+      at: time(r.created_at, 'created_at'), why: text(r.why_stopped, 'why_stopped'), problem: maybe(r.problem, (p) => { const o = obj(p, 'problem'); return { text: str(o.text, 'problem'), since: time(o.since, 'since') }; }), restricted: maybe(r.restricted, (x) => { const o = obj(x, 'restricted'); return { kind: str(o.kind, 'kind', 40), since: time(o.since, 'since'), facts: o.facts && typeof o.facts === 'object' ? obj(o.facts, 'facts') : {} }; }), can: Array.isArray(r.can) ? r.can.map((c) => oneOf(c, ['stop', 'unlock', 'delete'] as const, 'can')) : [] })) };
   }
+  async blocked(): Promise<BlockedPerson[]> {
+    return many((await this.call('GET', 'admin/blocked')).items, 'items', 200, (b) => ({ ownerSub: str(b.owner_sub, 'owner_sub', 64), reason: text(b.reason, 'reason'), blockedBy: text(b.blocked_by, 'blocked_by', 64), at: time(b.created_at, 'created_at') }));
+  }
+  async blockPerson(ownerSub: string, reason: string) { await this.call('POST', 'admin/blocked', { owner_sub: ownerSub, reason }); }
+  async liftBlock(ownerSub: string) { await this.call('POST', `admin/blocked/${encodeURIComponent(ownerSub)}/lift`, {}); }
   async act(id: string, what: 'stop' | 'unlock' | 'delete', reason: string) { await this.call('POST', `admin/rentals/${id}/${what}`, { reason }); }
   async reports(state: string): Promise<Report[]> {
     return many((await this.call('GET', `admin/reports?state=${state}`)).items, 'items', 200, (r) => ({ id: str(r.id, 'id', 64), category: str(r.category, 'category', 40), target: str(r.target, 'target', 500), detail: str(r.detail, 'detail', 4000), at: time(r.created_at, 'created_at'), resolution: text(r.resolution, 'resolution'),

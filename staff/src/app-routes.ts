@@ -1,5 +1,5 @@
 import type { FastifyReply } from 'fastify';
-import { BAHN, authbahnPage, changesPage, coursePage, coursesPage, filesPage, listingsPage, plansPage, reportsPage, runningPage, switchesPage, type Extra } from './app-pages.js';
+import { BAHN, authbahnPage, blockedPage, changesPage, coursePage, coursesPage, filesPage, listingsPage, plansPage, reportsPage, runningPage, switchesPage, type Extra } from './app-pages.js';
 import { AuthbahnSide, LibrarySide, RentalSide } from './apps.js';
 import type { Config, StaffApp } from './config.js';
 import { OneError, isId, query } from './one.js';
@@ -71,6 +71,14 @@ export function appPages(k: Kit): void {
   change('/rentals/running/:id', true, 'rental', (_id, f) => runningAt(filter(f)), rent(async (x: Post, r) => {
     const what = x.f.what; if (what !== 'stop' && what !== 'unlock' && what !== 'delete') return k.notFound(x.reply);
     return done(x, runningAt(filter(x.f)), () => r.act(x.id, what, (x.f.reason ?? '').trim()), `${name(x, 'The rental')} ${{ stop: 'is being stopped', unlock: 'was unlocked', delete: 'is being deleted' }[what]}.`);
+  }));
+  page('/rentals/blocked', true, '/rentals/blocked', rent(async (x, r) => html(x.reply, 200, blockedPage(c, x.staff, await r.blocked(), extra(x)))));
+  change('/rentals/blocked', true, 'person', () => '/rentals/blocked', rent(async (x: Post, r) => {
+    const owner = (x.f.owner_sub ?? '').trim();
+    return done(x, '/rentals/blocked', () => r.blockPerson(owner, (x.f.reason ?? '').trim()), 'The person cannot rent new services until you lift the block.');
+  }));
+  change('/rentals/blocked/:id/lift', true, 'person', () => '/rentals/blocked', rent(async (x: Post, r) => {
+    return done(x, '/rentals/blocked', () => r.liftBlock(x.id), 'The block was lifted.');
   }));
   page('/rentals/reports', true, '/rentals/reports', rent(async (x, r) => { const state = ['resolved', 'dismissed'].includes(x.q.state ?? '') ? x.q.state! : 'open'; return html(x.reply, 200, reportsPage(c, x.staff, state, await r.reports(state), extra(x))); }));
   change('/rentals/reports/:id', true, 'abuse report', () => '/rentals/reports', rent(async (x: Post, r) => {
